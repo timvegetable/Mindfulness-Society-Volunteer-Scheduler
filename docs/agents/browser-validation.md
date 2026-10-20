@@ -12,6 +12,10 @@ This opt-in Vite configuration serves the harness interactively or builds it for
 
 Resize the harness tab to the intended dimensions. Enter those dimensions in its expected width and height fields, or use `?width=390&height=844` in the URL. Click **Check current view**. The report verifies the target path, actual viewport, completed rendering, page containment, table containment, full-height schedule rows, bounded scroll regions on other views, sticky headers, row count, and keyboard focus attributes. A mismatch is a failed check; record the actual dimensions. This catches a resize applied to another tab and stale stylesheet state.
 
+## Production checks in the built-in browser
+
+Google sign-in on the deployed site opens a popup that the built-in browser allows only from the user's own click, so ask the user to sign in. Reloading or navigating the page drops the application session and returns to sign-in; switch tabs within the app instead. Saving, adding, or removing data in production writes real records and change history, so open and cancel forms to check them unless the user approves a write.
+
 ## Exercise each workflow
 
 For interactive volunteer and center-contact UI testing without Google sign-in, open `http://localhost:5174/__role-check`. Use the Test role selector to switch roles and Reset test data to restore the fixture. Weekly availability is shown read-only, with changes directed through WhenIsGood. Dated exceptions, assignment cancellation, and proposal creation/editing/withdrawal update fictional data in browser memory only. Switching roles or resetting clears those changes. The workspace uses the real client and response decoding with a simulated API; it does not verify Google authentication, Worker authorization, D1 persistence, email, or scheduling-rule correctness. The opt-in development route is excluded from production assets.

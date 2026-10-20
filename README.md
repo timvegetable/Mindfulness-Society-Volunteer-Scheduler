@@ -133,7 +133,7 @@ This opens Google authorization with PKCE and a local loopback callback, saves t
 After explicit approval to upload production secrets:
 
 ```sh
-npx wrangler secret bulk gmail-secrets.production.local.json --config wrangler.production.local.json
+npx wrangler secret bulk gmail-secrets.production.local.json --config wrangler.main.production.local.json
 ```
 
 For Gmail, skip the Resend key and domain setup in the production procedure below. Live email delivery remains a separate verification step. A `workers.dev` website address is sufficient; Gmail sends from the authorized account rather than that website domain.
@@ -197,31 +197,37 @@ After reviewing and exporting a current database backup, apply only the additive
 
 ```sh
 # PRODUCTION READ: writes a private local backup. Keep it outside Git.
-npx wrangler d1 export mindfulness-scheduler-prod --remote --config wrangler.production.local.json --output=backup.local.sql
+npx wrangler d1 export mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --output=backup.local.sql
 # PRODUCTION WRITE: explicit approval required.
-npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.production.local.json --file=migrations/0001_idempotency.sql
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0001_idempotency.sql
 # PRODUCTION WRITE: explicit approval required before releasing synchronization.
-npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.production.local.json --file=migrations/0002_synchronization.sql
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0002_synchronization.sql
 # PRODUCTION RESOURCES: explicit approval required for the Queue pipeline.
-npx wrangler queues create mindfulness-scheduler-sync-dead --config wrangler.production.local.json
-npx wrangler queues create mindfulness-scheduler-sync --config wrangler.production.local.json
+npx wrangler queues create mindfulness-scheduler-sync-dead --config wrangler.main.production.local.json
+npx wrangler queues create mindfulness-scheduler-sync --config wrangler.main.production.local.json
 # PRODUCTION WRITE: explicit approval required for the Queue pipeline migration.
-npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.production.local.json --file=migrations/0003_synchronization_jobs.sql
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0003_synchronization_jobs.sql
 # PRODUCTION WRITE: explicit approval required before releasing personal calendar subscriptions.
-npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.production.local.json --file=migrations/0005_calendar_subscriptions.sql
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0005_calendar_subscriptions.sql
 # PRODUCTION WRITE: explicit approval required before releasing the volunteer change history.
-npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.production.local.json --file=migrations/0006_volunteer_changes.sql
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0006_volunteer_changes.sql
 # PRODUCTION SECRET WRITE: explicit approval required; enter the key interactively.
-npx wrangler secret put EMAIL_API_KEY --config wrangler.production.local.json
+npx wrangler secret put EMAIL_API_KEY --config wrangler.main.production.local.json
 # PRODUCTION SECRET WRITE: generate and securely store a separate 32-byte base64url key before entering it.
-npx wrangler secret put CALENDAR_TOKEN_KEY --config wrangler.production.local.json
+npx wrangler secret put CALENDAR_TOKEN_KEY --config wrangler.main.production.local.json
 ```
 
 For the Queue candidate, add the producer/consumer definitions and dead-letter variable from the tracked config to the reviewed private config; retain batch size one for both consumers. Verify the reviewed production config includes the 30-minute Cron Trigger, then run the full validation suite and a dry run before deploying. Then, only after separate explicit deployment approval:
 
+The current reviewed private configs are `wrangler.main.production.local.json` (main Worker) and `wrangler.schedule-reader.production.local.json` (reader). Keep them, backups and rollout notes as gitignored `*.local.*` files in the checkout rather than under `/tmp`, which does not survive between rollouts. Before every deployment, run the read-only preflight for each config; it also confirms that Wrangler's login can read the deployed Worker. Deploy only when it reports a match, or when every difference it names is an intended change:
+
 ```sh
-# PRODUCTION DEPLOYMENT: explicit approval required.
-npx wrangler deploy --config wrangler.production.local.json
+# PRODUCTION READ: compares setting names against the version serving traffic.
+node scripts/check-production-config.mjs --config wrangler.main.production.local.json
+node scripts/check-production-config.mjs --config wrangler.schedule-reader.production.local.json
+# PRODUCTION DEPLOYMENT: explicit approval required. Deploy the reader before the main Worker.
+npx wrangler deploy --config wrangler.schedule-reader.production.local.json
+npx wrangler deploy --config wrangler.main.production.local.json
 ```
 
 Verify the same-origin client, Google sign-in, role-specific reads, and the current schedule. Any live mutation or notification test requires its own explicit approval. Keep the previous Worker version available for rollback; restoring application code does not restore database data.
