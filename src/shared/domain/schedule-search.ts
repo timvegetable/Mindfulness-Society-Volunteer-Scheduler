@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 import type { ProposedAssignment, Session } from './models';
-import { compareScores, scoreLevels, scoreSchedule } from './schedule-rules';
+import { compareScores, scoreLevels, scoreSchedule, weeklyLimit } from './schedule-rules';
 import type { ScheduleModel, ScheduleScore } from './schedule-rules';
 
 /**
@@ -212,6 +212,34 @@ export function* optimizeSchedule(model: ScheduleModel, seed: ReadonlyArray<Prop
       for (const volunteerId of chosen.get(item.id)!) {place(item.id, volunteerId);}
     }
     improved ||= !!found;
+  }
+  if (improved) {
+    best = score();
+    // A volunteer may go above the weekly limit only to keep a session from having no one, which the search's
+    // bound cannot always see, so drop or replace each such assignment whose removal is not needed.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const item of model.sessions) {
+        if (!model.ruled(item.id)) {continue;}
+        for (const volunteerId of (staffing.get(item.id) ?? []).slice()) {
+          if (frozen.has(assignmentKey(item.id, volunteerId)) || model.weekLoad(placements.around(item.id, volunteerId), volunteerId, item.id) < weeklyLimit) {continue;}
+          if (report.work >= nextPause) {nextPause = report.work + sliceWork; yield;}
+          unplace(item.id, volunteerId);
+          // Dropping the volunteer, or, failing that, the best-ranked free volunteer who stays within the limit.
+          const replacements = model.candidates(item.id).map(volunteer => volunteer.id).filter(other => other !== volunteerId && !(staffing.get(item.id) ?? []).includes(other))
+            .sort((a, b) => (model.rank(a) ?? 99) - (model.rank(b) ?? 99) || compareText(a, b));
+          let kept = false;
+          for (const option of [undefined, ...replacements]) {
+            if (option !== undefined && (!fits(item.id, option) || model.weekLoad(placements.around(item.id, option), option, item.id) >= weeklyLimit)) {continue;}
+            if (option !== undefined) {place(item.id, option);}
+            const next = score();
+            if (compareScores(next, best) < 0) {best = next; kept = true; break;}
+            if (option !== undefined) {unplace(item.id, option);}
+          }
+          if (kept) {changed = true;} else {place(item.id, volunteerId);}
+        }
+      }
+    }
   }
   return { assignments: improved ? schedule() : seed, report };
 }

@@ -3,6 +3,10 @@ import { proposeSchedule, reviewProposal, schedulingInputs } from '../../src/sha
 import { checkSchedule, compareScores, scheduleModel, scoreSchedule } from '../../src/shared/domain/schedule-rules';
 import type { RuleSettings } from '../../src/shared/domain/schedule-rules';
 import { generateSchedule } from '../../src/shared/domain/scheduler';
+import { weeklyLimit } from '../../src/shared/domain/schedule-rules';
+import { datasets } from '../comparison/datasets';
+import type { DatasetName } from '../comparison/datasets';
+import { inputsSnapshot } from '../../src/shared/domain/schedule-proposal';
 import { emptySnapshot } from '../../src/shared/domain/models';
 import type { ProposedAssignment, Session, Snapshot, Volunteer, Weekday } from '../../src/shared/domain/models';
 
@@ -190,5 +194,22 @@ describe('optimizing search over random snapshots', () => {
       expect(propose(input, budget, at), `seed ${seed}`).toEqual(proposal);
       expect(propose(reordered(input, seed * 7), budget, at), `seed ${seed}`).toEqual(proposal);
     }}
+  });
+});
+
+/** Assignments that put a volunteer above the weekly limit although dropping them would leave their session staffed. */
+function unnecessaryOverLimit(inputs: ReturnType<typeof schedulingInputs>, assignments: ReadonlyArray<ProposedAssignment>) {
+  const model = scheduleModel(inputsSnapshot(inputs), inputs);
+  const frozen = new Set(model.frozen.map(row => `${row.sessionId}\0${row.volunteerId}`));
+  const staffed = new Map<string, number>();
+  for (const row of assignments) {staffed.set(row.sessionId, (staffed.get(row.sessionId) ?? 0) + 1);}
+  return assignments.flatMap(row => model.ruled(row.sessionId) && !frozen.has(`${row.sessionId}\0${row.volunteerId}`)
+    && model.weekLoad(assignments, row.volunteerId, row.sessionId) >= weeklyLimit && staffed.get(row.sessionId)! > 1 ? [`${row.sessionId}:${row.volunteerId}`] : []);
+}
+
+describe('weekly limit in the optimizing search result', () => {
+  it.each(['dense-small', 'thin-roster'] as Array<DatasetName>)('keeps no third weekly session that is not needed to staff a session (%s)', name => {
+    const inputs = datasets[name]();
+    expect(unnecessaryOverLimit(inputs, proposeSchedule(inputs).assignments)).toEqual([]);
   });
 });
