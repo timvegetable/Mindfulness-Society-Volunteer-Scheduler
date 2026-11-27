@@ -22,6 +22,10 @@ For asynchronous reads that replace a view, review what users can change between
 
 Display counts must describe the records shown. Compare empty, partial, and complete staffing states, and clarify how cancelled sessions are represented. Review terminology, local time formatting, and responsive layout together with the user's stated audience.
 
+## Keep test-only seams out of production code
+
+Flag production exports, optional injection parameters, or alternate hooks added solely to serve tests rather than production callers. Keep test helpers and synthetic clocks/IDs under `test/helpers/`, and exercise production behavior through its public boundaries.
+
 ## Calibrate the report
 
 State the concrete trigger, observed or predicted result, and practical impact of a finding. Cite its spec or standard and the source location. Label speculative smells as judgment calls; verify consequential correctness claims with a focused synthetic scenario where feasible.

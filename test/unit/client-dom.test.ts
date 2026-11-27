@@ -359,7 +359,7 @@ describe('client DOM behaviors', () => {
     ];
     await signIn(); click('Volunteers'); await settle();
     expect(document.querySelector('.volunteers-panel')!.textContent).not.toContain('Change history');
-    const rows = [...document.querySelectorAll('.volunteer-changes tbody tr')].map(row => row.textContent!);
+    const rows = [...document.querySelectorAll('.volunteer-changes tbody tr')].map(row => row.textContent);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toContain('admin@example.test'); expect(rows[0]).toContain('Removed'); expect(rows[0]).toContain('status: active → inactive');
     expect(rows[1]).toContain('other@example.test'); expect(rows[1]).toContain('Updated'); expect(rows[1]).toContain('email: old@example.test → new@example.test');

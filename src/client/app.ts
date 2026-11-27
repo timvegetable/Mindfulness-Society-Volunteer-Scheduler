@@ -211,7 +211,7 @@ async function showTab(tab: string, keepContent = false) {
 }
 async function refreshView(tab: string, message = '', focusSelector?: string, preserveRosterLinks?: { consumedParticipantId?: string }) {
   const drafts = tab === 'imports' && preserveRosterLinks ? [...content.querySelectorAll<HTMLSelectElement>('form[data-dirty="true"] select[data-participant-id]')]
-    .flatMap(control => control.dataset.participantId !== preserveRosterLinks!.consumedParticipantId ? [{ participantId: control.dataset.participantId!, volunteerId: control.value }] : []) : [];
+    .flatMap(control => control.dataset.participantId !== preserveRosterLinks.consumedParticipantId ? [{ participantId: control.dataset.participantId!, volunteerId: control.value }] : []) : [];
   const top = content.getBoundingClientRect().top;
   const generation = pageGeneration + 1;
   const painted = await showTab(tab, true);
@@ -789,7 +789,7 @@ function insightsView(data: ResultOf<'admin.insights.read'>) {
   const grid = el('div', '', 'heatmap'); const details = el('div', '', 'cell-details'); details.setAttribute('aria-live', 'polite');
   const maximum = Math.max(1, ...data.grid.map(cell => cell.count));
   for (let day = 1; day <= 5; day++) {
-    const column = el('section', '', 'heatmap-column'); column.append(el('h3', days[day - 1]!));
+    const column = el('section', '', 'heatmap-column'); column.append(el('h3', days[day - 1]));
     for (const cell of data.grid.filter(item => item.weekday === day).sort((a, b) => a.start.localeCompare(b.start))) {
       const control = button(`${timeRange(cell.start, cell.end)} · ${cell.count}`, () => { grid.querySelectorAll('.heatmap-cell').forEach(cell => cell.setAttribute('aria-pressed', 'false')); control.setAttribute('aria-pressed', 'true'); details.replaceChildren(el('h3', `${days[day - 1]} · ${timeRange(cell.start, cell.end)}`), el('p', `${cell.count} volunteers available`)); if (cell.volunteers.length) { const namesList = el('ul'); cell.volunteers.forEach(volunteer => namesList.append(el('li', volunteer.name))); details.append(namesList); } else {empty(details, 'No volunteers are available in this interval.');} });
       control.className = 'heatmap-cell'; control.setAttribute('aria-pressed', 'false'); control.style.backgroundColor = `hsl(145 22% ${97 - (cell.count / maximum) * 20}%)`; control.setAttribute('aria-label', `${days[day - 1]} ${timeText(cell.start)} to ${timeText(cell.end)}, ${cell.count} available volunteers`); column.append(control);

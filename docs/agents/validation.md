@@ -12,7 +12,7 @@ During implementation, run focused checks at the affected boundaries and typeche
 
 Local D1 tests use Miniflare, which binds a loopback Worker socket. An `EPERM` error while listening on `127.0.0.1` means the runtime could not start under the current permissions; it provides no evidence about the application assertions. Use the execution tool's approved loopback access and rerun the same check. Report runtime setup failures separately from assertion failures, including when establishing a regression against the original code.
 
-For local Wrangler checks, apply the `WRANGLER_WRITE_LOGS` and `WRANGLER_SEND_METRICS` settings from [CI](../../.github/workflows/ci.yml). These settings avoid writes to the user's Wrangler log directory and disable telemetry. A log-directory `EROFS` error identifies an environment write restriction; rerun with the CI settings and inspect the command's exit status and diagnostics before reporting its result.
+For local Wrangler checks, apply `WRANGLER_WRITE_LOGS=false` and `WRANGLER_SEND_METRICS=false` from [CI](../../.github/workflows/ci.yml) (`scripts/dev.mjs` and `npm run build` already set these). In sandboxes where `$HOME/.config` is read-only, also set `XDG_CONFIG_HOME=/tmp` for non-authenticated Wrangler commands (`npm run build` already sets it) so Wrangler does not fail looking for `$HOME/.config/.wrangler`. Rerun with these settings and inspect the command's exit status and diagnostics before reporting its result.
 
 ## Exercise the relevant interfaces
 

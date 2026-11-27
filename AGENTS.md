@@ -12,7 +12,7 @@
 - **Issues**: Track work via `gh` CLI. See `docs/agents/issue-tracker.md`.
 - **Triage**: When applying workflow labels, consult `docs/agents/triage-labels.md`.
 - **Domain docs**: For domain architecture, use the single-context layout in `docs/agents/domain.md`.
-- **Integrations**: Read `docs/agents/validation.md` when working with integrations.
+- **Validation & local checks**: Read `docs/agents/validation.md` before running Miniflare, Wrangler, preview servers, or integration checks.
 - **Storage growth**: Before adding a table, a table read, or a history that grows, read `docs/performance/bounded-work-audit.md`.
 - **UI & Browser**: For UI changes, consult `PRODUCT.md` and `docs/agents/browser-validation.md`. Point design tools to concrete targets (e.g., `src/client/app.ts`).
 - **Code review**: Review changes against `docs/CODING_STANDARDS.md`, spec, and user requirements.

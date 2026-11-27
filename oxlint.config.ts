@@ -1,9 +1,10 @@
 import cloudflare from '@cloudflare/oxlint-config';
 import landminesRecommended from '@interfere/landmines/configs/recommended.json' with { type: 'json' };
 import { defineConfig } from 'oxlint';
+import type { OxlintConfig } from 'oxlint';
 
 export default defineConfig({
-  extends: [cloudflare, landminesRecommended],
+  extends: [cloudflare, landminesRecommended as OxlintConfig],
   env: cloudflare.env,
   ignorePatterns: cloudflare.ignorePatterns,
   rules: {
@@ -32,14 +33,6 @@ export default defineConfig({
     'landmines/no-flake-masking': ['error', { allow: { 'vitest.config.ts': 2 } }],
   },
   overrides: [
-    {
-      // Oxlint's type-aware backend resolves the root tsconfig.json, which excludes tsconfig.client.json files
-      // and therefore does not apply noUncheckedIndexedAccess: true to them.
-      files: ['src/client/**', 'test/unit/client*.test.ts', 'test/browser/**'],
-      rules: {
-        'typescript/no-unnecessary-type-assertion': 'off',
-      },
-    },
     {
       // CLI scripts report user-facing output on stdout/stderr, and Cloudflare Workers emit operational logs via console.
       files: ['scripts/**', 'src/worker/**'],

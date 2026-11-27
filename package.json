@@ -11,16 +11,17 @@
     "dev:client": "vite --host localhost --port 5173 --strictPort",
     "dev:worker": "wrangler dev --local --port 8787",
     "test": "vitest run",
-    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
+    "check": "tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.test.json",
     "lint": "oxlint .",
-    "build": "vite build && wrangler deploy --dry-run && wrangler deploy --dry-run --config wrangler.schedule-reader.jsonc",
+    "build": "vite build && XDG_CONFIG_HOME=/tmp WRANGLER_WRITE_LOGS=false WRANGLER_SEND_METRICS=false wrangler deploy --dry-run && XDG_CONFIG_HOME=/tmp WRANGLER_WRITE_LOGS=false WRANGLER_SEND_METRICS=false wrangler deploy --dry-run --config wrangler.schedule-reader.jsonc",
     "db:init": "wrangler d1 execute DB --local --file=schema.sql",
     "db:seed:test": "wrangler d1 execute DB --local --file=test/fixtures/seed.sql",
     "dev:browser": "node scripts/dev.mjs --browser",
     "dev:browser:status": "node scripts/dev.mjs --browser --check",
     "test:browser": "playwright test",
     "format:css": "prettier --write src/client/style.css",
-    "format:check": "prettier --check src/client/style.css"
+    "format:check": "prettier --check src/client/style.css",
+    "prepare": "husky"
   },
   "dependencies": {
     "@js-temporal/polyfill": "^0.5.1",
@@ -36,6 +37,7 @@
     "@types/node": "^26.6.4",
     "esbuild": "0.28.1",
     "happy-dom": "^20.14.5",
+    "husky": "^9.1.7",
     "miniflare": "^5.20261001.0-alpha",
     "oxlint": "^1.95.0",
     "prettier": "^3.9.10",
