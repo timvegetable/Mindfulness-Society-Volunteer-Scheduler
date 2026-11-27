@@ -2,8 +2,11 @@ import { Effect } from 'effect';
 import { AppError } from '../../../shared/api/errors';
 import type { PayloadOf } from '../../../shared/api/schemas';
 import type { ProposedAssignment, ScheduleOutput } from '../../../shared/domain/models';
-import { flattenAssignments, reviewProposal, schedulingInputs } from '../../../shared/domain/schedule-proposal';
+import type { ScheduleRevisionCursor } from '../../../shared/domain/models';
+import { flattenAssignments, restoreProposal, reviewProposal, schedulingInputs } from '../../../shared/domain/schedule-proposal';
 import { currentRun } from '../../../shared/domain/scheduler';
+import { sessionCenters } from '../../../shared/domain/session-label';
+import { Database } from '../../services/Database';
 import { IdGenerator } from '../../services/IdGenerator';
 import { fail, scheduleView } from './context';
 import type { HandlerContext } from './context';
@@ -46,9 +49,55 @@ export function publishAssignments(ctx: HandlerContext, proposed: ReadonlyArray<
 export function publishSchedule(ctx: HandlerContext, input: PayloadOf<'admin.schedule.rerun'>) {
   return Effect.gen(function* () {
     if (!('assignments' in input)) {return yield* fail('INVALID_REQUEST', 'This page is out of date. Refresh the page, then preview the schedule again.');}
-    if (input.schedulingInputRevision !== ctx.state.schedulingInputRevision || input.publishedRevision !== (currentRun(ctx.state)?.outputRevision ?? 0)) {
+    if (changedSincePreview(ctx, input)) {
       return yield* fail('STALE_REVISION', 'Sessions, volunteers, availability or the published schedule changed since you previewed. Preview the schedule again.');
     }
     return yield* publishAssignments(ctx, flattenAssignments(input.assignments));
+  });
+}
+
+/** Whether anything an administrator's preview was computed from has changed since: the scheduling inputs or the published schedule. */
+const changedSincePreview = (ctx: HandlerContext, reviewed: { schedulingInputRevision: number; publishedRevision: number }) =>
+  reviewed.schedulingInputRevision !== ctx.state.schedulingInputRevision || reviewed.publishedRevision !== (currentRun(ctx.state)?.outputRevision ?? 0);
+
+/** One bounded page of published revisions, newest first. */
+export const readScheduleRevisions = (before: ScheduleRevisionCursor | null) =>
+  Effect.gen(function* () { return yield* (yield* Database).readScheduleRevisions(before); });
+
+/** What restoring the earlier published revision `outputRevision` would publish, or why it cannot be restored. */
+function plannedRestore(ctx: HandlerContext, outputRevision: number) {
+  return Effect.gen(function* () {
+    const run = ctx.state.schedulingRuns.find(row => row.status === 'completed' && row.outputRevision === outputRevision);
+    if (!run) {return yield* fail('NOT_FOUND', 'That published schedule does not exist.');}
+    if (run.id === currentRun(ctx.state)?.id) {return yield* fail('INVALID_REQUEST', 'That is the schedule that is published now.');}
+    const revision = ctx.state.assignments.filter(row => row.scheduleRevision === outputRevision && row.status === 'assigned')
+      .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
+    return restoreProposal(ctx.state, ruleSettings(ctx), revision);
+  });
+}
+
+/** Compares restoring an earlier revision with the published schedule, without writing anything. */
+export function previewRestore(ctx: HandlerContext, input: PayloadOf<'admin.schedule.restore.preview'>) {
+  return Effect.gen(function* () {
+    const plan = yield* plannedRestore(ctx, input.outputRevision);
+    const current = new Map((currentRun(ctx.state)?.shortfalls ?? []).map(shortfall => [shortfall.sessionId, shortfall.missing]));
+    // Only sessions that would be shorter of volunteers than they are now: the others are not a consequence of restoring.
+    const shortfalls = reviewProposal(ctx.state, ruleSettings(ctx), plan.assignments).derived!.shortfalls.filter(shortfall => shortfall.missing > (current.get(shortfall.sessionId) ?? 0));
+    const listed = [...plan.added, ...plan.removed, ...plan.kept, ...plan.dropped, ...shortfalls];
+    const sessionIds = new Set(listed.map(row => row.sessionId)), volunteerIds = new Set(listed.flatMap(row => 'volunteerId' in row ? [row.volunteerId] : []));
+    const sessions = ctx.state.sessions.filter(session => sessionIds.has(session.id));
+    return { outputRevision: input.outputRevision, publishedRevision: currentRun(ctx.state)?.outputRevision ?? 0,
+      added: plan.added, removed: plan.removed, kept: plan.kept, dropped: plan.dropped, shortfalls,
+      sessions, volunteers: ctx.state.volunteers.filter(volunteer => volunteerIds.has(volunteer.id)), centers: sessionCenters(sessions, ctx.state.centers) };
+  });
+}
+
+/** Publishes an earlier revision's assignments through the same check as any publication, provided nothing has changed since the administrator reviewed the restore. */
+export function restoreSchedule(ctx: HandlerContext, input: PayloadOf<'admin.schedule.restore'>) {
+  return Effect.gen(function* () {
+    if (changedSincePreview(ctx, input)) {
+      return yield* fail('STALE_REVISION', 'Sessions, volunteers, availability or the published schedule changed since you previewed the restore. Preview it again.');
+    }
+    return yield* publishAssignments(ctx, (yield* plannedRestore(ctx, input.outputRevision)).assignments);
   });
 }

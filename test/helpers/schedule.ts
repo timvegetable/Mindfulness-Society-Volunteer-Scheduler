@@ -13,3 +13,14 @@ export async function reviewedPublication(app: Application, options: { assignmen
 export async function publishProposal(app: Application, options: { assignments?: Array<ProposedAssignment>; actor?: Actor } = {}) {
   return app.request('admin.schedule.rerun', await reviewedPublication(app, options), options.actor);
 }
+
+/** Previews restoring `outputRevision` as an administrator would and returns the request that restores it. */
+export async function reviewedRestore(app: Application, outputRevision: number, actor?: Actor) {
+  const preview = success(await app.request('admin.schedule.restore.preview', { outputRevision }, actor));
+  return { outputRevision, schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision };
+}
+
+/** Previews, then restores `outputRevision`. */
+export async function restoreRevision(app: Application, outputRevision: number, actor?: Actor) {
+  return app.request('admin.schedule.restore', await reviewedRestore(app, outputRevision, actor), actor);
+}
