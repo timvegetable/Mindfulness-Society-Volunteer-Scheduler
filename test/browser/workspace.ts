@@ -16,6 +16,7 @@ const futureEmpty = query.has('future-empty');
 const futureCutoff = futureEmpty || elapsedComparison;
 const weeklySchedule = query.has('weekly-schedule');
 const rotatingWeeklySchedule = query.has('rotating-weekly');
+const springCrowd = query.has('spring-crowd');
 const volunteers = Array.from({ length: 40 }, (_, i) => ({
   id: `synthetic-v${i}`, name: `Synthetic Volunteer ${String(i + 1).padStart(2, '0')}`,
   email: `volunteer${i}@example.test`, lifecycleStatus: 'active' as const,
@@ -207,6 +208,14 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = { ...revisions, now: futureCutoff ? new Date().toISOString() : '2026-09-01T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: published.length ? 1 : 0,
         sessions: previewSessions, volunteers: people, availabilityExceptions: [], published,
         recurringAvailability: people.flatMap(volunteer => [...weekdays].map(weekday => ({ id: `${volunteer.id}-${weekday}`, volunteerId: volunteer.id, weekday, start: '00:00', end: '23:59', timeZone: 'America/New_York' }))) };
+      // Spring sessions after the cutover, crowded into one hour, so the optimizing search runs until its work limit.
+      if (springCrowd) {
+        const crowd = volunteers.slice(0, 20).map((volunteer, i) => ({ ...volunteer, readinessRank: 1 + (i % 3) }));
+        data = { ...data as object, publishedRevision: 0, published: [], volunteers: crowd,
+          sessions: Array.from({ length: 20 }, (_, i) => ({ id: `synthetic-spring-${i}`, kind: 'center' as const, centerId: center.id, title: `Synthetic spring ${i + 1}`,
+            date: '2027-01-12', start: '09:00', end: '10:00', timeZone: 'America/New_York', requiredStaffCount: 2, status: 'locked' as const })),
+          recurringAvailability: crowd.map(volunteer => ({ id: `${volunteer.id}-spring`, volunteerId: volunteer.id, weekday: 2 as const, start: '08:00', end: '12:00', timeZone: 'America/New_York' })) };
+      }
       break;
     }
     case 'admin.import.sessions.preview': {
@@ -323,7 +332,7 @@ document.querySelector('#check-layout')!.addEventListener('click', () => {
     const sticky = Math.abs(header.getBoundingClientRect().top - before) < 2;
     const style = getComputedStyle(region);
     const page = document.querySelector('[aria-current="page"]')?.textContent;
-    const expectedRows = page === 'Availability sync' ? synchronization.pending.length : page === 'Schedule' ? rotatingWeeklySchedule ? 40 : weeklySchedule ? 38 : schedule.sessions.filter(session => document.querySelector('.schedule-heading h2')?.textContent !== 'Schedule preview' || session.status !== 'cancelled').length : page === 'Volunteers' ? region.closest('.volunteer-changes') ? Number(region.closest('.volunteer-changes')!.textContent?.match(/Showing (?:the newest|all) (\d+) change/)?.[1]) : roster.length : 40;
+    const expectedRows = page === 'Availability sync' ? synchronization.pending.length : page === 'Schedule' ? springCrowd && document.querySelector('.schedule-heading h2')?.textContent === 'Schedule preview' ? 20 : rotatingWeeklySchedule ? 40 : weeklySchedule ? 38 : schedule.sessions.filter(session => document.querySelector('.schedule-heading h2')?.textContent !== 'Schedule preview' || session.status !== 'cancelled').length : page === 'Volunteers' ? region.closest('.volunteer-changes') ? Number(region.closest('.volunteer-changes')!.textContent?.match(/Showing (?:the newest|all) (\d+) change/)?.[1]) : roster.length : 40;
     // The reference fixture has two changed dates and two unchanged active dates.
     const comparisonRows = diffReference ? region.classList.contains('schedule-diff') ? 2 : region.closest('.schedule-unchanged') ? 1 : 3 : params.has('reference') && (region.classList.contains('schedule-diff') || region.closest('.schedule-unchanged')) ? 2 : expectedRows;
     check(rows === comparisonRows, 'Synthetic row count does not match the current records');

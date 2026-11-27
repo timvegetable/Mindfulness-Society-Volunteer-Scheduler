@@ -39,17 +39,20 @@ function busy(): Snapshot {
 }
 
 describe('scheduling inputs and the browser proposal', () => {
-  it('proposes what the server allocator would, from inputs that survive a JSON round trip', () => {
+  it('without a search budget, proposes what the server allocator would, from inputs that survive a JSON round trip', () => {
     const input = busy();
     // A real JSON round trip, which structuredClone would not prove (it keeps undefined and other non-JSON values).
     // oxlint-disable-next-line unicorn/prefer-structured-clone -- The inputs travel as JSON.
     const inputs = JSON.parse(JSON.stringify(schedulingInputs(input, midweek))) as ReturnType<typeof schedulingInputs>;
-    expect(proposeSchedule(inputs)).toEqual(generateSchedule(input, midweek.now, cutoverDate));
+    const { search: _search, ...proposal } = proposeSchedule(inputs, 0);
+    expect(proposal).toEqual(generateSchedule(input, midweek.now, cutoverDate));
   });
   it('proposes the same schedule before the cutover as the server allocator', () => {
     const input = busy();
     const early = { now: '2026-12-20T12:00:00Z', cutoverDate };
-    expect(proposeSchedule(schedulingInputs(input, early))).toEqual(generateSchedule(input, early.now, cutoverDate));
+    const { search, ...proposal } = proposeSchedule(schedulingInputs(input, early));
+    expect(proposal).toEqual(generateSchedule(input, early.now, cutoverDate));
+    expect(search).toMatchObject({ exhausted: false });
   });
   it('carries only the inputs a proposal needs, bounded by this week onward', () => {
     const inputs = schedulingInputs(busy(), midweek);

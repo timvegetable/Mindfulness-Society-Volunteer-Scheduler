@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
+declare global {
+  interface Window { longestGap: number }
+}
+
 async function checkLayout(page: Page) {
   await expect(page.locator('.content')).toHaveAttribute('aria-busy', 'false');
   await page.getByRole('button', { name: 'Check current view', exact: true }).click();
@@ -102,6 +106,30 @@ test('schedule comparison drops sessions that elapsed after the published view l
   await expect(changes).toBeVisible();
   await changes.click();
   await expect(panel.getByText('No staffing changes. The preview matches the current schedule.', { exact: true })).toBeVisible();
+});
+
+test('the preview says it is optimizing, keeps the page responsive, and says when the search stopped at its limit', async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.goto(`/__browser-check?spring-crowd=1&width=${viewport.width}&height=${viewport.height}`);
+  await expect(page.getByRole('heading', { name: 'Session schedule', exact: true })).toBeVisible();
+  // Records the longest gap between timer ticks while the search runs: a blocked page would stall them.
+  await page.evaluate(() => {
+    window.longestGap = 0; let last = performance.now();
+    setInterval(() => { const now = performance.now(); window.longestGap = Math.max(window.longestGap, now - last); last = now; }, 10);
+  });
+  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
+  const searching = page.getByRole('status').filter({ hasText: 'Optimizing…' });
+  await expect(searching).toBeVisible();
+  const limit = page.getByText('Stopped at the search limit. This schedule is valid and at least as good as the old scheduler, but may not be the best possible.', { exact: true });
+  await expect(limit).toBeVisible({ timeout: 30_000 });
+  await expect(searching).toBeHidden();
+  expect(await page.evaluate(() => window.longestGap)).toBeLessThan(250);
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(limit).toBeVisible();
+  await expect(page.locator('.schedule-panel tbody tr').first()).toContainText('Synthetic Center');
+  await checkLayout(page);
+  await page.getByRole('button', { name: 'Published', exact: true }).click();
+  await expect(limit).toBeHidden();
 });
 
 test('admin empty schedule states describe the lack of upcoming sessions', async ({ page }) => {
