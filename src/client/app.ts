@@ -201,7 +201,11 @@ async function showTab(tab: string, keepContent = false) {
   };
   try {
     if (tab === 'volunteer') { const data = await api.call('volunteer.dashboard', {}); paint(() => volunteerView(data)); }
-    else if (tab === 'schedule') { const data = await api.call('admin.schedule.read', {}); paint(() => scheduleView(data)); }
+    else if (tab === 'schedule') {
+      // Delivery status is secondary: its failure must not hide the schedule.
+      const [data, emails] = await Promise.all([api.call('admin.schedule.read', {}), api.call('admin.schedule.emails.read', {}).catch(() => undefined)]);
+      paint(() => scheduleView(data, emails === undefined ? undefined : emails.delivery));
+    }
     else if (tab === 'candidates') { const data = await api.call('center.candidate.read', {}); paint(() => candidatesView(data)); }
     else if (tab === 'insights') { const data = await api.call('admin.insights.read', {}); paint(() => insightsView(data)); }
     else if (tab === 'imports') { const data = await api.call('admin.sync.read', {}); paint(() => importsView(data)); }
@@ -533,7 +537,8 @@ function scheduleOccurrences(
 }
 
 
-function scheduleView(data: ResultOf<'admin.schedule.read'>) {
+const volunteerCount = (count: number) => `${count} volunteer${count === 1 ? '' : 's'}`;
+function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'admin.schedule.emails.read'>['delivery'] | undefined) {
   const schedule = card('Session schedule'); schedule.classList.add('schedule-panel'); content.append(schedule);
   const heading = el('div', '', 'schedule-heading'); heading.append(schedule.querySelector('h2')!);
   const description = el('p', '', 'muted publication-state'); heading.append(description);
@@ -545,6 +550,11 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>) {
   const toolbar = el('div', '', 'schedule-toolbar'); toolbar.append(heading); schedule.append(toolbar);
   const staleNotice = el('p', 'Sessions or availability changed. Preview the updated schedule before publishing.', 'notice');
   if (data.stale) {schedule.append(staleNotice);}
+  if (emails === undefined) {schedule.append(el('p', 'Change email delivery status is unavailable. Reload view to try again.', 'notice change-email-status'));}
+  else if (emails) {
+    if (emails.failed.length) {schedule.append(el('p', `Version ${emails.scheduleRevision} change emails could not be sent to ${volunteerCount(emails.failed.length)} after 3 attempts: ${emails.failed.map(row => `${row.volunteerName} (${row.recipient})`).join(', ')}. Contact them directly.`, 'status error change-email-status'));}
+    if (emails.pending) {schedule.append(el('p', `Version ${emails.scheduleRevision} change emails: ${emails.pending} waiting to send.`, 'notice change-email-status'));}
+  }
   const scheduleArea = el('div'); let previewRevision: number | undefined;
   const publish = button('Publish schedule', async () => { if (previewRevision === undefined) {return;} if (!confirmAction('Publish this reviewed schedule? This creates a new published schedule.')) {return;} await api.call('admin.schedule.rerun', {}, previewRevision); await refreshView('schedule', 'The reviewed schedule has been published.', '.schedule-toolbar button'); }); publish.disabled = true; publish.hidden = true;
   const publishedOccurrences = scheduleOccurrences(data.sessions, data.assignments, data.backups);

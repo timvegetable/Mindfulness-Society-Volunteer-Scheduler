@@ -32,6 +32,7 @@ let volunteerChanges: ResultOf<'admin.volunteer.read'>['changes'];
 let volunteerPages: Array<ResultOf<'admin.volunteer.history'>>;
 let adminSchedule: ResultOf<'admin.schedule.read'> | undefined;
 let previewOutput: ResultOf<'admin.schedule.preview'>['output'] | undefined;
+let changeEmailDelivery: ResultOf<'admin.schedule.emails.read'>['delivery'] | 'unavailable';
 const pendingParticipant = (id: string, name: string): ResultOf<'admin.sync.read'>['pending'][number] => ({
   id, name, email: `${id}@example.test`, intervals: [], reason: 'new', resolvable: true, present: true,
   firstSeenAt: '2026-10-13T12:00:00Z', lastSeenAt: '2026-10-13T12:00:00Z',
@@ -52,6 +53,10 @@ async function mount() {
     else if (body.operation === 'admin.schedule.preview') {data = { ...base, dataRevision: previewRevision,
       sessions: adminSchedule?.sessions ?? [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }],
       output: previewOutput ?? { assignments: [{ sessionId: 's1', volunteerId: 'v1' }], backups: [], shortfalls: [] } };}
+    else if (body.operation === 'admin.schedule.emails.read') {
+      if (changeEmailDelivery === 'unavailable') {return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'The database operation could not be completed.' } }));}
+      data = { ...base, delivery: changeEmailDelivery };
+    }
     else if (body.operation === 'center.candidate.read') {data = { ...base, centers: [center], candidates: [] };}
     else if (body.operation === 'admin.sync.read' || body.operation === 'admin.sync.now') {
       const status = { lastAttemptAt: '2026-10-13T12:00:00Z', lastSuccessAt: '2026-10-13T12:00:00Z', effectiveChangeAt: null, outcome: 'unchanged', diagnostic: null, participantCount: 1, matchedCount: 1, pendingCount: 0 };
@@ -73,7 +78,7 @@ async function mount() {
 beforeEach(() => {
   document.body.replaceChildren(); const app = document.createElement('div'); app.id = 'app'; document.body.append(app);
   requests = []; roles = ['volunteer']; confirmAnswer = false; confirmMessage = ''; previewRevision = 7; configId = 'fake.apps.googleusercontent.com'; initialized = 0; dashboardRead = undefined; volunteerDashboardOverride = undefined;
-  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewOutput = undefined;
+  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewOutput = undefined; changeEmailDelivery = null;
   insightsGrid = [{ weekday: 1, start: '09:00', end: '10:00', count: 1, volunteers: [volunteer] }];
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
@@ -203,6 +208,29 @@ describe('client DOM behaviors', () => {
     expect(document.querySelector('h2')?.textContent).toBe('Session schedule');
     click('Refresh preview'); await settle(); click('Publish schedule'); await settle();
     expect(requests.find(item => item.operation === 'admin.schedule.rerun')?.expectedRevision).toBe(7);
+  });
+  it('shows administrators schedule change emails that are waiting or could not be sent', async () => {
+    roles = ['administrator'];
+    changeEmailDelivery = { scheduleRevision: 4, sent: 3, pending: 1, failed: [
+      { volunteerId: 'v1', volunteerName: 'Alice', recipient: 'alice@example.test', attempts: 3, lastAttemptAt: '2026-10-04T12:12:00.000Z' },
+      { volunteerId: 'v2', volunteerName: 'Bob', recipient: 'bob@example.test', attempts: 3, lastAttemptAt: '2026-10-04T12:12:00.000Z' },
+    ] };
+    await signIn(); click('Schedule'); await settle();
+    const notices = [...document.querySelectorAll('.change-email-status')].map(node => node.textContent);
+    expect(notices).toEqual([
+      'Version 4 change emails could not be sent to 2 volunteers after 3 attempts: Alice (alice@example.test), Bob (bob@example.test). Contact them directly.',
+      'Version 4 change emails: 1 waiting to send.',
+    ]);
+  });
+  it('stays quiet when change emails were all sent, and says when their status is unavailable', async () => {
+    roles = ['administrator'];
+    changeEmailDelivery = { scheduleRevision: 4, sent: 3, pending: 0, failed: [] };
+    await signIn(); click('Schedule'); await settle();
+    expect(document.querySelector('.change-email-status')).toBeNull();
+    changeEmailDelivery = 'unavailable';
+    click('Reload view'); await settle();
+    expect([...document.querySelectorAll('.change-email-status')].map(node => node.textContent)).toEqual(['Change email delivery status is unavailable. Reload view to try again.']);
+    expect(document.querySelector('table')).not.toBeNull();
   });
   it('groups published rows from published staffing and rebuilds preview groups from preview staffing', async () => {
     roles = ['administrator'];

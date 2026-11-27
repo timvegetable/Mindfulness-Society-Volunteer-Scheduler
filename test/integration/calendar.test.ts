@@ -17,7 +17,7 @@ async function setup() {
     ASSETS: { fetch: async () => new Response('static asset'), connect() { throw new Error('Synthetic assets do not support sockets'); } },
     SYNC_QUEUE: { send: async () => {} }, SYNC_DEAD_LETTER_QUEUE: 'synthetic-dead',
     TIME_ZONE: 'America/New_York', DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00',
-    OAUTH_CLIENT_ID: 'unused', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
+    OAUTH_CLIENT_ID: 'unused', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test', APP_URL: 'https://scheduler.example.test',
   };
   let sequence = 0;
   async function call(operation: string, actor = 'volunteer') {

@@ -34,7 +34,7 @@ beforeAll(async () => {
   const readerBindings = { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'enabled', SCHEDULE_READ_AUDIENCE: 'native', SCHEDULE_READ_KEY: 'ac'.repeat(32) };
   runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'native-schedule-read', modules: true, modulesRoot: work,
     scriptPath: join(work, 'worker.js'), compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, serviceBindings: { SCHEDULE_READER: 'private-reader' },
-    outboundService, bindings: { OAUTH_CLIENT_ID: 'native-read-client', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
+    outboundService, bindings: { OAUTH_CLIENT_ID: 'native-read-client', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test', APP_URL: 'https://scheduler.example.test',
       SCHEDULE_READ_MODE: 'enabled', SCHEDULE_READ_AUDIENCE: 'native', SCHEDULE_READ_KEY: 'ac'.repeat(32),
       DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00' },
 
@@ -44,7 +44,7 @@ beforeAll(async () => {
       compatibilityDate: '2026-10-04', bindings: readerBindings, outboundService },
     { name: 'generic-main', modules: true, modulesRoot: work, scriptPath: join(work, 'worker.js'),
       compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, outboundService,
-      bindings: { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'prepare', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
+      bindings: { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'prepare', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test', APP_URL: 'https://scheduler.example.test',
         DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00' } },
     { name: 'disabled-reader', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
       compatibilityDate: '2026-10-04', bindings: { ...readerBindings, SCHEDULE_READ_MODE: 'disabled' }, outboundService }] }));

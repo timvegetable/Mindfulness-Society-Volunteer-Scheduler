@@ -10,5 +10,7 @@ export interface AppConfig {
   operatingHoursEnd: string;
   oauthClientId: string;
   adminEmails: Array<string>;
+  /** Public application origin, used for links in volunteer email. */
+  appUrl: string;
   calendarTokenKey?: string;
 }

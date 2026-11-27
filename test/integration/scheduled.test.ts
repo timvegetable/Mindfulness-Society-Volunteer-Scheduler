@@ -6,19 +6,19 @@ import worker from '../../src/worker';
 import type { SyncMessage } from '../../src/worker/synchronizationJobs';
 import type { Bindings } from '../../src/worker/runtime/live';
 import { MAX_IMPORT_BYTES } from '../../src/worker/services/WhenIsGoodClient';
-import { createApplication, success } from '../helpers/application';
+import { addPublishedFixture, createApplication, success } from '../helpers/application';
 import type { Application } from '../helpers/application';
 
 const apps: Array<Application> = [];
 afterEach(async () => { vi.unstubAllGlobals(); await Promise.all(apps.splice(0).map(app => app.dispose())); });
 const source = JSON.stringify({ participants: [{ id: 'alex-source', name: 'Alex', email: 'alex@example.test', availability: [[1, '10:00', '12:00']] }] });
-async function runtime() {
-  const app = await createApplication(); apps.push(app);
+async function runtime(options: Parameters<typeof createApplication>[0] = {}) {
+  const app = await createApplication(options); apps.push(app);
   const messages: Array<SyncMessage> = [];
   const env: Bindings = { DB: app.db, ASSETS: { fetch: async () => new Response('static asset'), connect() { throw new Error('Synthetic assets do not support sockets'); } },
     SYNC_QUEUE: { send: async message => { messages.push(message); } }, SYNC_DEAD_LETTER_QUEUE: 'synthetic-dead',
     TIME_ZONE: 'America/New_York', DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00',
-    OAUTH_CLIENT_ID: 'no-google-session', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test' };
+    OAUTH_CLIENT_ID: 'no-google-session', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test', APP_URL: 'https://scheduler.example.test' };
   const event: ScheduledController = { cron: '*/30 * * * *', scheduledTime: Date.now(), noRetry() {} };
   async function drain(bindings = env, beforeDelivery = () => {}) {
     for (let n = 0; messages.length; n++) {
@@ -79,6 +79,21 @@ describe('actual Worker scheduled boundary with synthetic external services and 
     expect(view.status.outcome).toBe('failed'); expect(view.status.diagnostic).toContain('size limit');
     expect((await app.read()).recurringAvailability).toEqual(before.recurringAvailability);
     expect(view.dataRevision).toBe(before.dataRevision);
+  });
+  it('maintenance deliveries send pending schedule change emails through the configured provider', async () => {
+    const { app, env, event, run } = await runtime({ emailFails: true });
+    await addPublishedFixture(app);
+    await app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('alex-away','volunteer-1','2026-10-05','unavailable','10:00','11:00','America/New_York')").run();
+    success(await app.request('admin.schedule.rerun'));
+    const sent: Array<{ to: Array<string>; subject: string }> = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === 'https://api.resend.com/emails') { sent.push(JSON.parse(String(init?.body)) as { to: Array<string>; subject: string }); return new Response('{}'); }
+      return new Response(source);
+    });
+    await run(event, { ...env, EMAIL_API_KEY: 'synthetic-key' });
+    expect(sent.map(message => message.to).sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual([['alex@example.test'], ['blair@example.test']]);
+    expect(sent.every(message => message.subject === 'Your volunteer schedule changed')).toBe(true);
+    expect(success(await app.request('admin.schedule.emails.read')).delivery).toMatchObject({ sent: 2, pending: 0, failed: [] });
   });
   it('does not expose system synchronization authority through the HTTP Worker entry', async () => {
     const { env } = await runtime();

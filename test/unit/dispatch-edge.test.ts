@@ -34,6 +34,9 @@ function harness() {
     Layer.succeed(Database, {
       read: Effect.sync(() => structuredClone(state)),
       readVolunteerChanges: () => Effect.succeed({ changes: [], older: null }),
+      claimScheduleChangeEmails: () => Effect.succeed([]),
+      recordScheduleChangeEmail: () => Effect.void,
+      readScheduleChangeEmailStatus: Effect.succeed(null),
       findIdempotency: (key) => Effect.sync(() => records.find(record => record.actorId === key.actorId && record.operation === key.operation && record.idempotencyKey === key.idempotencyKey) ?? null),
       commit: input => Effect.gen(function* () {
         if (input.before.dataRevision !== state.dataRevision) {return yield* Effect.fail(new AppError('STALE_REVISION', 'Changed'));}

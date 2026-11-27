@@ -196,6 +196,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       } };
       break;
     }
+    case 'admin.schedule.emails.read': data = { ...revisions, delivery: null }; break;
     case 'admin.insights.read': data = insights; break;
     case 'center.candidate.read': data = candidates; break;
     case 'admin.volunteer.read': data = { ...revisions, volunteers: roster, ...historyPage(null) }; break;
