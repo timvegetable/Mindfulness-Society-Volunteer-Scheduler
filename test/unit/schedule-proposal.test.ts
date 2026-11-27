@@ -114,6 +114,13 @@ describe('reviewing a proposal for publication', () => {
       ['ineligible', 'first', 'c'], ['over-staffed', 'first', 'c'], ['duplicate', 'second', 'a'], ['not-schedulable', 'nowhere', 'a']]);
     expect(result.derived).toBeNull();
   });
+  it('requires frozen assignments to stay in a normal publish but not in a restore', () => {
+    const input = publish(later(), [pair('soon', 'b')]);
+    expect(reviewProposal(input, midweek, [pair('soon', 'a')]).violations.map(violation => violation.rule)).toEqual(['frozen-dropped']);
+    const restored = reviewProposal(input, midweek, [pair('soon', 'a')], 'restore');
+    expect(restored.violations).toEqual([]);
+    expect(restored.accepted).toEqual([pair('soon', 'a')]);
+  });
   it('treats a cancelled session as a violation, not as one that started', () => {
     const input = busy();
     const result = review(input, [pair('wed', 'b'), pair('cancelled', 'b')]);
@@ -158,18 +165,45 @@ describe('planning the restore of an earlier revision', () => {
     expect(plan.assignments).toEqual([pair('x', 'a'), pair('d1', 'a'), pair('d2', 'a')]);
     expect(plan.dropped.map(row => [row.sessionId, row.reasons])).toEqual([['y', ['overlap']], ['d3', ['weekly-ceiling']]]);
   });
-  it('keeps published assignments the rules require, dropping a restored one they now rule out', () => {
+  it('replaces a frozen assignment with the restored one, since a restore overrides the 14-day freeze', () => {
     const input = publish(later(), [pair('soon', 'b')]);
     const plan = restore(input, [pair('soon', 'a'), pair('first', 'a')]);
+    expect(plan.assignments).toEqual([pair('soon', 'a'), pair('first', 'a')]);
+    expect(plan.kept).toEqual([]);
+    expect([plan.added, plan.removed]).toEqual([[pair('soon', 'a'), pair('first', 'a')], [pair('soon', 'b')]]);
+    expect(plan.dropped).toEqual([]);
+  });
+  it('replaces a hard-kept assignment before the cutover the same way', () => {
+    const input = publish(snapshot([volunteer('a'), volunteer('b')], [session('early', '2026-12-28')]), [pair('early', 'b')]);
+    const plan = restoreProposal(input, { now: '2026-12-20T12:00:00Z', cutoverDate }, [pair('early', 'a')]);
+    expect(plan.assignments).toEqual([pair('early', 'a')]);
+    expect(plan.removed).toEqual([pair('early', 'b')]);
+  });
+  it('leaves a session unstaffed when its restored volunteer is no longer valid, rather than keeping the frozen one', () => {
+    const input = publish(later(), [pair('soon', 'b')]);
+    input.availabilityExceptions = [away('away', 'a', '2027-01-08')];
+    const plan = restore(input, [pair('soon', 'a')]);
+    expect(plan.assignments).toEqual([]);
+    expect(plan.dropped).toEqual([{ sessionId: 'soon', volunteerId: 'a', reasons: ['unavailable'] }]);
+    expect(plan.removed).toEqual([pair('soon', 'b')]);
+  });
+  it('still keeps published assignments on sessions the restored revision did not staff, unless a restored one rules them out', () => {
+    const input = publish(later(), [pair('soon', 'b'), pair('first', 'c')]);
+    const plan = restore(input, [pair('first', 'a')]);
     expect(plan.assignments).toEqual([pair('soon', 'b'), pair('first', 'a')]);
     expect(plan.kept).toEqual([pair('soon', 'b')]);
-    expect([plan.added, plan.removed]).toEqual([[pair('first', 'a')], []]);
-    expect(plan.dropped).toEqual([{ sessionId: 'soon', volunteerId: 'a', reasons: ['over-staffed'] }]);
+    expect([plan.added, plan.removed]).toEqual([[pair('first', 'a')], [pair('first', 'c')]]);
+  });
+  it('overrides only the freeze: a restored assignment still cannot pass the weekly ceiling', () => {
+    const input = snapshot([volunteer('a')], [session('d1', '2027-01-07'), session('d2', '2027-01-08'), session('d3', '2027-01-09'), session('d4', '2027-01-10')]);
+    const plan = restore(publish(input, [pair('d1', 'a')]), [pair('d1', 'a'), pair('d2', 'a'), pair('d3', 'a'), pair('d4', 'a')]);
+    expect(plan.dropped.map(row => [row.sessionId, row.reasons])).toEqual([['d4', ['weekly-ceiling']]]);
   });
   it('always plans something the one publication check accepts, deriving backups and shortfalls from it', () => {
     const input = publish(later(), [pair('soon', 'b')]);
     const plan = restore(input, [pair('soon', 'a'), pair('first', 'a'), pair('first', 'c'), pair('mon', 'a')]);
-    const reviewed = reviewProposal(input, midweek, plan.assignments);
+    expect(plan.assignments).toEqual([pair('soon', 'a'), pair('first', 'a')]);
+    const reviewed = reviewProposal(input, midweek, plan.assignments, 'restore');
     expect(reviewed.violations).toEqual([]);
     expect(reviewed.accepted).toEqual(plan.assignments);
     expect(reviewed.derived!.shortfalls).toEqual([{ sessionId: 'second', required: 2, assigned: 0, missing: 2, reasons: { available: 3, counts: { unassigned: 3 } } }]);

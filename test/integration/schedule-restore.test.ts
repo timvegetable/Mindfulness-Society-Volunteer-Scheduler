@@ -109,14 +109,45 @@ describe('restoring an earlier revision', () => {
     expect(pairs(restored.assignments)).toEqual([pair('session-1', 'volunteer-1'), pair('far-1', 'volunteer-1')]);
     expect(restored.run!.shortfalls).toEqual([{ sessionId: 'far-2', required: 1, assigned: 0, missing: 1, reasons: { available: 2, counts: { 'covering-elsewhere': 1, unassigned: 1 } } }]);
   });
-  it('keeps the published assignments the rules require, and says so, instead of undoing them', async () => {
+  it('replaces a frozen assignment with the restored one, because a restore overrides the freeze', async () => {
     const app = await application();
     success(await publishProposal(app, { assignments: [pair('session-1', 'volunteer-1')] }));
     success(await publishProposal(app, { assignments: [pair('session-1', 'volunteer-1')] }));
     await app.db.prepare("UPDATE assignments SET volunteer_id='volunteer-2' WHERE schedule_revision=1").run();
     const preview = success(await app.request('admin.schedule.restore.preview', { outputRevision: 1 }));
-    expect(preview).toMatchObject({ kept: [pair('session-1', 'volunteer-1')], dropped: [{ sessionId: 'session-1', volunteerId: 'volunteer-2', reasons: ['over-staffed'] }], added: [], removed: [] });
-    expect(pairs(success(await restoreRevision(app, 1)).assignments)).toEqual([pair('session-1', 'volunteer-1')]);
+    expect(preview).toMatchObject({ kept: [], dropped: [], added: [pair('session-1', 'volunteer-2')], removed: [pair('session-1', 'volunteer-1')] });
+    expect(pairs(success(await restoreRevision(app, 1)).assignments)).toEqual([pair('session-1', 'volunteer-2')]);
+  });
+  it('still drops a restored assignment another rule rules out, leaving the frozen session short', async () => {
+    const app = await application(); await twoRevisions(app);
+    await app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('away','volunteer-1','2026-10-05','unavailable','10:00','11:00','America/New_York')").run();
+    await app.db.prepare("UPDATE assignments SET volunteer_id='volunteer-1' WHERE schedule_revision=1 AND session_id='session-1'").run();
+    await app.db.prepare("UPDATE assignments SET volunteer_id='volunteer-2' WHERE schedule_revision=2 AND session_id='session-1'").run();
+    const preview = success(await app.request('admin.schedule.restore.preview', { outputRevision: 1 }));
+    expect(preview.dropped).toEqual([{ sessionId: 'session-1', volunteerId: 'volunteer-1', reasons: ['unavailable'] }]);
+    expect(preview.shortfalls.map(row => row.sessionId)).toEqual(['session-1']);
+    expect(pairs(success(await restoreRevision(app, 1)).assignments)).toEqual([pair('far-1', 'volunteer-1'), pair('far-2', 'volunteer-2')]);
+  });
+  it('does not list a session imported since publication as having fewer volunteers when its staffing is unchanged', async () => {
+    const app = await application(); await twoRevisions(app);
+    await app.db.prepare(`INSERT INTO sessions (id,kind,center_id,title,date,start_time,end_time,time_zone,required_staff_count,status)
+      VALUES ('imported','center','center-1','North mindfulness','2026-11-16','10:00','11:00','America/New_York',1,'locked')`).run();
+    expect(success(await app.request('admin.schedule.restore.preview', { outputRevision: 1 })).shortfalls).toEqual([]);
+  });
+  it('rejects the confirmation, saving nothing, when the plan it would publish differs from the one reviewed', async () => {
+    const app = await application(); await twoRevisions(app);
+    const reviewed = await reviewedRestore(app, 1);
+    // Monday's session starts after the review without any scheduling input changing, so the plan now leaves its assignment out.
+    app.setNow('2026-10-05T15:00:00.000Z');
+    const before = await app.read();
+    expect(await app.request('admin.schedule.restore', reviewed)).toMatchObject({ ok: false, error: { code: 'STALE_REVISION', message: expect.stringContaining('Preview') } });
+    expect(await app.read()).toEqual(before);
+    expect(pairs(success(await restoreRevision(app, 1)).assignments)).toEqual([pair('far-1', 'volunteer-1'), pair('far-2', 'volunteer-2')]);
+  });
+  it('rejects a confirmation whose plan fingerprint was not issued by a preview', async () => {
+    const app = await application(); await twoRevisions(app);
+    const reviewed = await reviewedRestore(app, 1);
+    expect(await app.request('admin.schedule.restore', { ...reviewed, plan: 'tampered' })).toMatchObject({ ok: false, error: { code: 'STALE_REVISION' } });
   });
   it('is rejected, saving nothing, when what the administrator reviewed has changed', async () => {
     const app = await application(); await twoRevisions(app);
@@ -142,8 +173,8 @@ describe('restoring an earlier revision', () => {
   it('rejects the revision that is already published and one that does not exist', async () => {
     const app = await application(); await twoRevisions(app);
     const before = await app.read();
-    expect(await app.request('admin.schedule.restore', { outputRevision: 2, schedulingInputRevision: 0, publishedRevision: 2 })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
-    expect(await app.request('admin.schedule.restore', { outputRevision: 7, schedulingInputRevision: 0, publishedRevision: 2 })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    expect(await app.request('admin.schedule.restore', { outputRevision: 2, schedulingInputRevision: 0, publishedRevision: 2, plan: 'x' })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(await app.request('admin.schedule.restore', { outputRevision: 7, schedulingInputRevision: 0, publishedRevision: 2, plan: 'x' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
     expect(await app.read()).toEqual(before);
   });
   it('does not restore a run that never completed', async () => {
@@ -155,7 +186,7 @@ describe('restoring an earlier revision', () => {
     const app = await application(); await twoRevisions(app);
     for (const actor of ['volunteer', 'contact'] as const) {
       expect(await app.request('admin.schedule.restore.preview', { outputRevision: 1 }, actor)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
-      expect(await app.request('admin.schedule.restore', { outputRevision: 1, schedulingInputRevision: 0, publishedRevision: 2 }, actor)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+      expect(await app.request('admin.schedule.restore', { outputRevision: 1, schedulingInputRevision: 0, publishedRevision: 2, plan: 'x' }, actor)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
       expect(await app.request('admin.schedule.revisions', {}, actor)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
     }
   });

@@ -17,7 +17,7 @@ export async function publishProposal(app: Application, options: { assignments?:
 /** Previews restoring `outputRevision` as an administrator would and returns the request that restores it. */
 export async function reviewedRestore(app: Application, outputRevision: number, actor?: Actor) {
   const preview = success(await app.request('admin.schedule.restore.preview', { outputRevision }, actor));
-  return { outputRevision, schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision };
+  return { outputRevision, schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, plan: preview.plan };
 }
 
 /** Previews, then restores `outputRevision`. */

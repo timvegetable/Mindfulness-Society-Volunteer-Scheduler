@@ -112,12 +112,13 @@ export interface ProposalReview {
 /**
  * The one check every publication passes, whether from a preview or a restore: sessions that have started are
  * dropped, every hard rule is checked on the rest, and backups and shortfalls are derived from what is accepted.
+ * A `restore` is the only mode that may replace assignments the freeze would keep.
  */
-export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, proposed: ReadonlyArray<ProposedAssignment>): ProposalReview {
+export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, proposed: ReadonlyArray<ProposedAssignment>, mode: 'publish' | 'restore' = 'publish'): ProposalReview {
   const model = scheduleModel(snapshot, settings);
   const accepted = proposed.filter(assignment => !model.hasStarted(assignment.sessionId));
   const dropped = proposed.filter(assignment => model.hasStarted(assignment.sessionId));
-  const violations = checkSchedule(model, accepted);
+  const violations = checkSchedule(model, accepted, mode === 'publish');
   return { accepted, dropped, violations, derived: violations.length ? null : deriveSchedule(snapshot, model, accepted) };
 }
 
@@ -125,10 +126,10 @@ export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, propo
 export interface RestoreDrop extends ProposedAssignment { reasons: Array<'started' | RuleName> }
 /** What restoring an earlier revision publishes, and what it leaves out or keeps instead. */
 export interface RestorePlan {
-  /** The assignments to publish through `reviewProposal`: the restored ones that are still valid, plus the published ones that must be kept. */
+  /** The assignments to publish through `reviewProposal` in restore mode: the restored ones that are still valid, plus the published ones kept on sessions the revision did not staff. */
   assignments: Array<ProposedAssignment>;
   dropped: Array<RestoreDrop>;
-  /** Published assignments the rules keep although the restored revision does not have them. */
+  /** Frozen published assignments kept because the restored revision did not staff their session. */
   kept: Array<ProposedAssignment>;
   /** How `assignments` differ from the published schedule on upcoming sessions. */
   added: Array<ProposedAssignment>;
@@ -137,20 +138,25 @@ export interface RestorePlan {
 
 const key = ({ sessionId, volunteerId }: ProposedAssignment) => `${sessionId}\0${volunteerId}`;
 /**
- * Turns the assignments of an earlier revision into a proposal that passes `reviewProposal`: sessions that have
- * started and anything no longer valid are dropped rather than rejecting the restore, and what is dropped is
- * left unstaffed, which `reviewProposal` then reports as a shortfall.
+ * Turns the assignments of an earlier revision into a proposal that passes `reviewProposal` in restore mode. The
+ * restored assignments replace frozen ones wherever they are still valid, so the freeze does not apply to them;
+ * every other hard rule does. Sessions that have started and anything no longer valid are dropped rather than
+ * rejecting the restore, and what is dropped is left unstaffed, which `reviewProposal` then reports as a
+ * shortfall. Frozen assignments on sessions the revision did not staff stay, if the restored ones allow them.
  */
 export function restoreProposal(snapshot: Snapshot, settings: RuleSettings, revision: ReadonlyArray<ProposedAssignment>): RestorePlan {
   const model = scheduleModel(snapshot, settings);
   const started = revision.filter(assignment => model.hasStarted(assignment.sessionId));
-  const { admitted, rejected } = admitAssignments(model, revision.filter(assignment => !model.hasStarted(assignment.sessionId)));
-  const restored = new Set(revision.map(key)), proposed = new Set(admitted.map(key)), published = new Set(model.published.map(key));
+  const restoring = revision.filter(assignment => !model.hasStarted(assignment.sessionId));
+  const staffed = new Set(revision.map(assignment => assignment.sessionId));
+  const { admitted, rejected } = admitAssignments(model, restoring, model.frozen.filter(assignment => !staffed.has(assignment.sessionId)));
+  const proposed = new Set(admitted.map(key)), published = new Set(model.published.map(key)), restored = new Set(restoring.map(key));
   return {
     assignments: admitted,
     dropped: [...started.map(assignment => ({ ...assignment, reasons: ['started' as const] })),
-      ...rejected.map(({ assignment, violations }) => ({ ...assignment, reasons: [...new Set(violations.map(violation => violation.rule))] }))],
-    kept: model.frozen.filter(assignment => !restored.has(key(assignment))),
+      ...rejected.filter(({ assignment }) => restored.has(key(assignment)))
+        .map(({ assignment, violations }) => ({ ...assignment, reasons: [...new Set(violations.map(violation => violation.rule))] }))],
+    kept: admitted.filter(assignment => !staffed.has(assignment.sessionId)),
     added: admitted.filter(assignment => !published.has(key(assignment))),
     removed: model.published.filter(assignment => !proposed.has(key(assignment))),
   };

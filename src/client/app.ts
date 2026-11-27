@@ -725,14 +725,14 @@ function scheduleVersions(data: ResultOf<'admin.schedule.read'>) {
     const nothingChanges = !preview.added.length && !preview.removed.length;
     const restore = button(`Restore version ${outputRevision}`, async () => {
       if (!confirmAction(`Restore version ${outputRevision}? This publishes it as a new version, and volunteers whose upcoming assignments change are emailed. Earlier versions are kept.`)) {return;}
-      await api.call('admin.schedule.restore', { outputRevision, schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision }, preview.dataRevision);
+      await api.call('admin.schedule.restore', { outputRevision, schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, plan: preview.plan }, preview.dataRevision);
       await refreshView('schedule', `Version ${outputRevision} has been restored as a new published version.`, '.schedule-toolbar button');
     });
     review.replaceChildren(el('h3', `Restore version ${outputRevision}?`),
       el('p', nothingChanges ? 'Restoring would not change any upcoming assignment.' : `Compared with the published schedule: ${plural(preview.added.length, 'assignment')} added, ${plural(preview.removed.length, 'assignment')} removed.`, 'muted'),
       ...section('Added', preview.added.map(line)), ...section('Removed', preview.removed.map(line)),
       ...section('Dropped, because it is no longer valid', preview.dropped.map(row => `${volunteerName(row.volunteerId)} ${row.reasons.map(restoreDropReason).join('; ')} (${sessionLabel(row.sessionId)}).`)),
-      ...section('Kept as published, because the scheduling rules keep them', preview.kept.map(line)),
+      ...section('Kept as published, because this version did not staff these sessions', preview.kept.map(line)),
       ...section('Sessions that would have fewer volunteers than now', preview.shortfalls.map(row => `${sessionLabel(row.sessionId)}: ${row.missing} of ${row.required} places unfilled`)),
       append(el('div', '', 'actions'), restore, button('Cancel', () => { review.replaceChildren(); }, 'quiet')));
     review.querySelector('h3')!.setAttribute('tabindex', '-1'); review.querySelector<HTMLElement>('h3')!.focus();

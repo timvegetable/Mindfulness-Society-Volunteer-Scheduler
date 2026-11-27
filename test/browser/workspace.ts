@@ -246,7 +246,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
     }
     case 'admin.schedule.restore.preview': {
       const [first, second] = schedule.sessions;
-      data = { ...revisions, outputRevision: Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).outputRevision, publishedRevision: 55,
+      data = { ...revisions, outputRevision: Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).outputRevision, publishedRevision: 55, plan: 'synthetic-plan',
         added: [{ sessionId: first!.id, volunteerId: volunteers[1]!.id }], removed: [{ sessionId: first!.id, volunteerId: volunteers[0]!.id }], kept: [],
         dropped: [{ sessionId: second!.id, volunteerId: volunteers[2]!.id, reasons: ['unavailable'] }], shortfalls: [{ sessionId: second!.id, required: 2, assigned: 0, missing: 2 }],
         sessions: [first!, second!], volunteers: volunteers.slice(0, 3), centers: [sessionCenter] }; break;

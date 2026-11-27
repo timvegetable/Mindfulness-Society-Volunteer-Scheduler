@@ -89,7 +89,7 @@ async function mount() {
 beforeEach(() => {
   document.body.replaceChildren(); const app = document.createElement('div'); app.id = 'app'; document.body.append(app);
   requests = []; roles = ['volunteer']; confirmAnswer = false; confirmMessage = ''; previewRevision = 7; configId = 'fake.apps.googleusercontent.com'; initialized = 0; dashboardRead = undefined; volunteerDashboardOverride = undefined;
-  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; revisionPages = []; restorePreview = { outputRevision: 1, publishedRevision: 3, added: [], removed: [], kept: [], dropped: [], shortfalls: [], sessions: [], volunteers: [], centers: [] }; changeEmailDelivery = null;
+  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; revisionPages = []; restorePreview = { outputRevision: 1, publishedRevision: 3, plan: 'plan-1', added: [], removed: [], kept: [], dropped: [], shortfalls: [], sessions: [], volunteers: [], centers: [] }; changeEmailDelivery = null;
   insightsGrid = [{ weekday: 1, start: '09:00', end: '10:00', count: 1, volunteers: [volunteer] }];
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
@@ -131,7 +131,7 @@ describe('restoring an earlier published schedule', () => {
   });
   it('shows what a restore would change and drop before anything is saved, then restores what was reviewed', async () => {
     revisionPages = [{ ...base, revisions: [revision(3), revision(1)], older: null }];
-    restorePreview = { outputRevision: 1, publishedRevision: 3, added: [{ sessionId: 's1', volunteerId: 'v1' }], removed: [{ sessionId: 's1', volunteerId: 'v2' }], kept: [],
+    restorePreview = { outputRevision: 1, publishedRevision: 3, plan: 'plan-1', added: [{ sessionId: 's1', volunteerId: 'v1' }], removed: [{ sessionId: 's1', volunteerId: 'v2' }], kept: [],
       dropped: [{ sessionId: 's1', volunteerId: 'v2', reasons: ['started', 'unavailable'] }], shortfalls: [{ sessionId: 's1', required: 1, assigned: 0, missing: 1 }],
       sessions: [session], volunteers: [volunteer, secondVolunteer], centers: [sessionCenter] };
     await signIn(); click('Schedule'); await settle(); await openVersions();
@@ -151,7 +151,7 @@ describe('restoring an earlier published schedule', () => {
     expect(requests.some(request => request.operation === 'admin.schedule.restore')).toBe(false);
     confirmAnswer = true; click('Restore version 1'); await settle();
     const restore = requests.find(request => request.operation === 'admin.schedule.restore')!;
-    expect(restore.payload).toEqual({ outputRevision: 1, schedulingInputRevision: 5, publishedRevision: 3 });
+    expect(restore.payload).toEqual({ outputRevision: 1, schedulingInputRevision: 5, publishedRevision: 3, plan: 'plan-1' });
     expect(restore.expectedRevision).toBe(base.dataRevision);
     expect(document.querySelector('[role=status], .status')?.textContent).toContain('Version 1 has been restored as a new published version.');
   });

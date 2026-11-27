@@ -208,9 +208,10 @@ function canonicalOrder(order: ReadonlyMap<string, number>, assignments: Readonl
 
 /**
  * Every hard-rule violation in a proposed set of assignments. Each assignment is checked against those
- * before it in canonical order, so a pairwise conflict is reported once, on the later assignment.
+ * before it in canonical order, so a pairwise conflict is reported once, on the later assignment. Frozen
+ * assignments must stay unless `freeze` is false, which only a restore may choose.
  */
-export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>): Array<Violation> {
+export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>, freeze = true): Array<Violation> {
   const placed = new PlacedAssignments();
   const ordered = canonicalOrder(model.order, assignments);
   const found: Array<Violation> = [];
@@ -219,30 +220,31 @@ export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
     placed.add(assignment);
   }
   const kept = new Set(ordered.map(assignmentKey));
-  for (const assignment of model.frozen) {
+  for (const assignment of freeze ? model.frozen : []) {
     if (!kept.has(assignmentKey(assignment))) {found.push({ rule: 'frozen-dropped', ...assignment });}
   }
   return found;
 }
 
 /**
- * The assignments of `proposed` that can stand beside the published ones every proposal must keep
- * (`model.frozen`), placed in canonical order; each of the others comes back with the hard rules that rule it out.
- * `admitted` is canonical order and always passes `checkSchedule`.
+ * The assignments of each priority group that can stand beside those admitted before it, placed in canonical
+ * order within the group; each of the others comes back with the hard rules that rule it out. `admitted` is
+ * canonical order and always passes `checkSchedule` without the freeze.
  */
-export function admitAssignments(model: ScheduleModel, proposed: ReadonlyArray<ProposedAssignment>): {
+export function admitAssignments(model: ScheduleModel, ...priorities: ReadonlyArray<ReadonlyArray<ProposedAssignment>>): {
   admitted: Array<ProposedAssignment>; rejected: Array<{ assignment: ProposedAssignment; violations: Array<Violation> }>;
 } {
   const placed = new PlacedAssignments();
   const taken = new Set<string>();
-  const admitted = [...model.frozen];
-  for (const assignment of model.frozen) {placed.add(assignment); taken.add(assignmentKey(assignment));}
+  const admitted: Array<ProposedAssignment> = [];
   const rejected: Array<{ assignment: ProposedAssignment; violations: Array<Violation> }> = [];
-  for (const assignment of canonicalOrder(model.order, proposed)) {
-    if (taken.has(assignmentKey(assignment))) {continue;}
-    const violations = model.blockers(placed.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId);
-    if (violations.length) {rejected.push({ assignment, violations });}
-    else {placed.add(assignment); taken.add(assignmentKey(assignment)); admitted.push(assignment);}
+  for (const proposed of priorities) {
+    for (const assignment of canonicalOrder(model.order, proposed)) {
+      if (taken.has(assignmentKey(assignment))) {continue;}
+      const violations = model.blockers(placed.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId);
+      if (violations.length) {rejected.push({ assignment, violations });}
+      else {placed.add(assignment); taken.add(assignmentKey(assignment)); admitted.push(assignment);}
+    }
   }
   return { admitted: canonicalOrder(model.order, admitted), rejected };
 }
