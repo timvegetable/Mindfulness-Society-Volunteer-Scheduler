@@ -9,7 +9,8 @@ import { ErrorEnvelopeSchema } from '../shared/api/schemas';
 import { applicationTimeZone } from '../shared/domain/models';
 import { AppError } from '../shared/api/errors';
 import { dispatchResponse, publicFailure } from './api/dispatch';
-import { appConfig, liveServices, synchronizationJobs } from './runtime/live';
+import { appConfig, deliverScheduleChangeEmailBatch, liveServices, synchronizationJobs } from './runtime/live';
+import { isSyncMessage } from './synchronizationJobs';
 import type { Bindings } from './runtime/live';
 import { readBoundedText } from './services/http';
 import { personalCalendarFeed } from './calendar/feed';
@@ -28,7 +29,11 @@ export default {
     const message = batch.messages[0]!;
     const jobs = synchronizationJobs(env);
     if (batch.queue === env.SYNC_DEAD_LETTER_QUEUE) {await jobs.deadLetter(message.body);}
-    else {await jobs.consume(message.body);}
+    else {
+      await jobs.consume(message.body);
+      // Maintenance also drains pending schedule change emails, one bounded batch per delivery.
+      if (isSyncMessage(message.body) && message.body.phase === 'recover') {await deliverScheduleChangeEmailBatch(env);}
+    }
     message.ack();
   },
   async fetch(request: Request, env: Bindings): Promise<Response> {

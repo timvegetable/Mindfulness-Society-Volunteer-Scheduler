@@ -16,12 +16,13 @@ import { whenIsGoodSource } from '../config';
 import type { AppConfig } from '../config';
 import { makeSynchronizationJobs, SynchronizationJobs } from '../synchronizationJobs';
 import type { SyncQueue } from '../repositories/synchronizationJobs';
+import { deliverScheduleChangeEmails } from '../scheduleChangeDelivery';
 
 export interface Bindings extends ScheduleReadBindings {
   SCHEDULE_READER?: Fetcher;
   DB: D1Database; ASSETS: Fetcher; SYNC_QUEUE: SyncQueue; SYNC_DEAD_LETTER_QUEUE: string;
   TIME_ZONE: string; DISPLAY_INCREMENT_MINUTES: string; OPERATING_HOURS_START: string; OPERATING_HOURS_END: string;
-  OAUTH_CLIENT_ID: string; ADMIN_EMAILS: string;
+  OAUTH_CLIENT_ID: string; ADMIN_EMAILS: string; APP_URL: string;
   CALENDAR_TOKEN_KEY?: string;
   SCHEDULE_CUTOVER_DATE?: string;
   EMAIL_API_KEY?: string; EMAIL_FROM: string;
@@ -43,11 +44,21 @@ export function liveServices(env: Bindings, authentication?: ReturnType<typeof m
   }
   return Context.mergeAll(
     synchronizationServices(env), Context.make(SynchronizationJobs, synchronizationJobs(env)), Context.make(AuthService, authentication ?? verifier!),
-    Context.make(EmailService, env.EMAIL_PROVIDER === 'gmail'
-      ? makeGmailEmail({ clientId: env.GMAIL_CLIENT_ID ?? '', clientSecret: env.GMAIL_CLIENT_SECRET ?? '',
-        refreshToken: env.GMAIL_REFRESH_TOKEN ?? '', from: env.EMAIL_FROM, fetch })
-      : makeResendEmail({ apiKey: env.EMAIL_API_KEY ?? '', from: env.EMAIL_FROM, fetch })),
+    Context.make(EmailService, emailService(env)),
   );
+}
+
+function emailService(env: Bindings) {
+  return env.EMAIL_PROVIDER === 'gmail'
+    ? makeGmailEmail({ clientId: env.GMAIL_CLIENT_ID ?? '', clientSecret: env.GMAIL_CLIENT_SECRET ?? '',
+      refreshToken: env.GMAIL_REFRESH_TOKEN ?? '', from: env.EMAIL_FROM, fetch })
+    : makeResendEmail({ apiKey: env.EMAIL_API_KEY ?? '', from: env.EMAIL_FROM, fetch });
+}
+
+/** A maintenance delivery sends one bounded batch of schedule change emails in its own invocation budget. */
+export function deliverScheduleChangeEmailBatch(env: Bindings): Promise<number> {
+  return Effect.runPromise(deliverScheduleChangeEmails.pipe(Effect.provide(Context.mergeAll(systemServices,
+    Context.make(Database, makeDatabase(env.DB, scheduleReadMode(env) !== 'disabled')), Context.make(EmailService, emailService(env))))));
 }
 
 /** These services own no resources, so a request needs no layer acquisition/scope. */
@@ -68,10 +79,11 @@ export function appConfig(env: Bindings): AppConfig {
   return { timeZone: applicationTimeZone, displayIncrementMinutes: Number(env.DISPLAY_INCREMENT_MINUTES),
     operatingHoursStart: env.OPERATING_HOURS_START, operatingHoursEnd: env.OPERATING_HOURS_END,
     oauthClientId: env.OAUTH_CLIENT_ID, adminEmails: env.ADMIN_EMAILS.split(',').map((email) => email.trim()).filter(Boolean),
+    appUrl: env.APP_URL,
     calendarTokenKey: env.CALENDAR_TOKEN_KEY, scheduleCutoverDate };
 }
 
-/** Queue consumers receive no authentication or email services. */
+/** Synchronization stages receive no authentication or email services. */
 export function synchronizationJobs(env: Bindings) {
   return makeSynchronizationJobs({ db: env.DB, queue: env.SYNC_QUEUE, config: appConfig(env),
     fetchSource: () => fetchWhenIsGoodResults({ endpoint: whenIsGoodSource.endpoint, fetch }, whenIsGoodSource.resultId) });

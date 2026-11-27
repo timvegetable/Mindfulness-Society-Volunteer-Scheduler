@@ -213,6 +213,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       uploadedSessions.push(...sessions); revisions.dataRevision++;
       data = { ...revisions, sessions, skipped: plan.skipped, centers: sessionCenters(sessions, [center]) }; break;
     }
+    case 'admin.schedule.emails.read': data = { ...revisions, delivery: null }; break;
     case 'admin.insights.read': data = insights; break;
     case 'center.candidate.read': data = candidates; break;
     case 'admin.volunteer.read': data = { ...revisions, volunteers: roster, ...historyPage(null) }; break;

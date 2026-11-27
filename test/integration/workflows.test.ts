@@ -18,7 +18,7 @@ const payloads: Record<Operation, unknown> = {
   'volunteer.availability.exception.create': { date: '2026-10-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: interval.timeZone },
   'volunteer.assignment.cancel': { assignmentId: 'assignment-1' },
   'volunteer.calendar.read': {}, 'volunteer.calendar.enable': {}, 'volunteer.calendar.reset': {}, 'volunteer.calendar.disable': {},
-  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': {},
+  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': {}, 'admin.schedule.emails.read': {},
   'admin.import.whenIsGood.preview': {},
   'admin.import.whenIsGood.promote': {},
   'admin.import.sessions.preview': { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' },

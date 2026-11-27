@@ -1,6 +1,7 @@
 -- Destructive local-development/test reset. Never execute against production.
 DROP TABLE IF EXISTS schedule_read_parts;
 DROP TABLE IF EXISTS schedule_read_manifest;
+DROP TABLE IF EXISTS schedule_change_emails;
 DROP TABLE IF EXISTS volunteer_changes;
 DROP TABLE IF EXISTS calendar_subscriptions;
 DROP TABLE IF EXISTS synchronization_artifacts;
@@ -54,6 +55,22 @@ CREATE TABLE volunteer_changes (
   changed_fields TEXT NOT NULL
 );
 CREATE INDEX volunteer_changes_occurred_at ON volunteer_changes (occurred_at DESC, id DESC);
+
+-- Change emails commit with their publication and are delivered afterwards. Volunteer ids are not foreign keys, so roster edits never block delivery records.
+CREATE TABLE schedule_change_emails (
+  schedule_revision INTEGER NOT NULL,
+  volunteer_id TEXT NOT NULL,
+  volunteer_name TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'failed')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  last_attempt_at TEXT,
+  PRIMARY KEY (schedule_revision, volunteer_id)
+);
+CREATE INDEX idx_schedule_change_emails_status ON schedule_change_emails (status, created_at);
 
 CREATE TABLE users (
   id TEXT PRIMARY KEY,

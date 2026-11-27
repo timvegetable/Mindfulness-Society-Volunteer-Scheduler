@@ -5,6 +5,8 @@ import { AppError } from '../../shared/api/errors';
 import { emptySnapshot } from '../../shared/domain/models';
 import type { Snapshot, VolunteerChange } from '../../shared/domain/models';
 import { volunteerChangeStatement } from './volunteerChanges';
+import { scheduleChangeEmailStatements } from './scheduleChangeEmails';
+import type { ScheduleChangeEmail } from '../notifications';
 import { decodeProjectedRow, rowProjection, tableDiff, tables } from './tables';
 
 export interface IdempotencyKey { actorId: string; operation: string; idempotencyKey: string }
@@ -18,6 +20,8 @@ export interface CommitInput {
   createdAt: string;
   /** Append-only history entries written in the same atomic batch; never read back into `before`/`after`. */
   volunteerChanges?: ReadonlyArray<VolunteerChange>;
+  /** Outbox rows for volunteers whose upcoming assignments a publication changed; delivered after commit. */
+  scheduleChangeEmails?: ReadonlyArray<ScheduleChangeEmail>;
   advanceDataRevision?: boolean;
   recordSynchronization?: boolean;
   synchronizedSourceHash?: string;
@@ -80,6 +84,7 @@ const operationTableKeys: Partial<Record<Operation, ReadonlyArray<typeof tables[
   'admin.insights.read': ['users', 'volunteers', 'recurringAvailability', 'schedulingRuns', 'assignments'],
   'admin.volunteer.read': ['users', 'volunteers'],
   'admin.volunteer.history': ['users'],
+  'admin.schedule.emails.read': ['users'],
 };
 
 export async function readOperationSnapshot(db: D1Database, operation: Operation): Promise<Snapshot> {
@@ -192,7 +197,8 @@ export function prepareCommit(input: CommitInput, scheduleStatements: Array<Comm
     const sql = `INSERT INTO ${table.name} (${table.columns.join(', ')}) SELECT ${values} FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET ${update}`;
     statements.push(statement(sql, JSON.stringify(changed)));
   }
-  statements.push(...(input.volunteerChanges ?? []).map(volunteerChangeStatement));
+  statements.push(...(input.volunteerChanges ?? []).map(volunteerChangeStatement),
+    ...scheduleChangeEmailStatements(input.scheduleChangeEmails ?? [], createdAt));
   if (schedulingInputsChanged) {
     statements.push(statement(`INSERT INTO meta (key, value) VALUES ('schedulingInputRevision', '1')
       ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`));

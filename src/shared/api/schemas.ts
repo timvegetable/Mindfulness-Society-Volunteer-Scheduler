@@ -82,7 +82,7 @@ export const payloadSchemas = {
   'volunteer.assignment.cancel': object({ assignmentId: text, reason: Schema.optionalKey(Schema.String) }),
   'volunteer.calendar.read': empty, 'volunteer.calendar.enable': empty,
   'volunteer.calendar.reset': empty, 'volunteer.calendar.disable': empty,
-  'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': empty,
+  'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': empty, 'admin.schedule.emails.read': empty,
   'admin.import.whenIsGood.preview': empty,
   'admin.import.whenIsGood.promote': empty,
   'admin.import.sessions.preview': object({ csv: Schema.String }),
@@ -99,6 +99,8 @@ export const payloadSchemas = {
   'admin.volunteer.remove': object({ volunteerId: text }),
 } satisfies Record<Operation, Schema.Top>;
 const revisions = { dataRevision: revision, schedulingInputRevision: revision };
+const ChangeEmailDeliverySchema = object({ scheduleRevision: revision, sent: revision, pending: revision,
+  failed: Schema.Array(object({ volunteerId: text, volunteerName: Schema.String, recipient: Schema.String, attempts: revision, lastAttemptAt: Schema.NullOr(Schema.String) })) });
 const scheduleResult = object({ ...revisions, run: Schema.NullOr(SchedulingRunSchema), assignments: Schema.Array(AssignmentSchema), backups: Schema.Array(BackupSchema), shortfalls: Schema.Array(ShortfallSchema), sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema), centers: Schema.Array(SessionCenterSchema), stale: Schema.Boolean });
 const syncResult = object({ ...revisions, ...jobResult, status: SyncStatusSchema, pending: Schema.Array(PendingParticipantSchema),
   imports: Schema.Array(ImportHistorySummarySchema), volunteers: Schema.Array(RosterOptionSchema) });
@@ -115,6 +117,7 @@ export const resultSchemas = {
   'volunteer.calendar.disable': object({ ...revisions, enabled: Schema.Boolean }),
   'admin.schedule.read': scheduleResult, 'admin.schedule.rerun': scheduleResult,
   'admin.schedule.preview': object({ ...revisions, sessions: Schema.Array(SessionSchema), output: ScheduleOutputSchema }),
+  'admin.schedule.emails.read': object({ ...revisions, delivery: Schema.NullOr(ChangeEmailDeliverySchema) }),
   'admin.import.whenIsGood.preview': object({ ...revisions, import: ImportRunSchema }),
   'admin.import.whenIsGood.promote': object({ ...revisions, import: ImportRunSchema }),
   'admin.import.sessions.preview': object({ ...revisions, sessions: Schema.Array(SessionCsvRowSchema), skipped: Schema.Array(SessionCsvRowSchema), errors: Schema.Array(SessionCsvErrorSchema), centers: Schema.Array(SessionCenterSchema) }),
