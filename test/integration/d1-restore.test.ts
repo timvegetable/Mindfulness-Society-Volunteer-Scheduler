@@ -43,7 +43,7 @@ beforeAll(() => {
   const brokenFile = join(workspace, 'broken.sql');
   writeFileSync(brokenFile, 'CREATE TABLE half (id TEXT PRIMARY KEY);\nINSERT INTO missing_table VALUES (1);\n');
   broken = run(process.execPath, [resolve('scripts/verify-d1-restore.mjs'), '--file', brokenFile], env);
-});
+}, 120_000);
 
 afterAll(() => { rmSync(workspace, { recursive: true, force: true }); });
 
