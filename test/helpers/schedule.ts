@@ -1,5 +1,6 @@
 import type { ProposedAssignment } from '../../src/shared/domain/models';
-import { proposeSchedule, publicationRequest } from '../../src/shared/domain/schedule-proposal';
+import { publicationRequest } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from './proposal';
 import type { Actor, Application } from './application';
 import { success } from './application';
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { groupAssignments, proposeSchedule, publicationRequest } from '../../src/shared/domain/schedule-proposal';
+import { groupAssignments, publicationRequest } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 import { searchBudget } from '../../src/shared/domain/schedule-search';
 import { createApplication, interval, success } from '../helpers/application';
 import type { Application } from '../helpers/application';

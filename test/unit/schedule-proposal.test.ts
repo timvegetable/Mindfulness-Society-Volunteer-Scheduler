@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { flattenAssignments, groupAssignments, proposeSchedule, restoreProposal, reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
+import { flattenAssignments, groupAssignments, restoreProposal, reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 import type { RuleSettings } from '../../src/shared/domain/schedule-rules';
 import { generateSchedule } from '../../src/shared/domain/scheduler';
 import { emptySnapshot } from '../../src/shared/domain/models';

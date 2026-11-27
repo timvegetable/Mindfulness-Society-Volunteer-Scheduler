@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { operations, isMutation } from '../../src/shared/api/operations';
 import type { Operation } from '../../src/shared/api/operations';
-import { proposeSchedule } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 import { applySql } from '../helpers/database';
 import { publishProposal } from '../helpers/schedule';
 import { createApplication, addPublishedFixture, success, interval, candidateInput } from '../helpers/application';

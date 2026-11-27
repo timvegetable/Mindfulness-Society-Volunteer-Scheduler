@@ -1,4 +1,5 @@
-import { inputsSnapshot, proposeSchedule, reviewProposal } from '../../src/shared/domain/schedule-proposal';
+import { inputsSnapshot, reviewProposal } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 import type { Proposal, SchedulingInputs } from '../../src/shared/domain/schedule-proposal';
 import { compareScores, scheduleModel, scoreLevels, scoreSchedule } from '../../src/shared/domain/schedule-rules';
 import { deriveSchedule } from '../../src/shared/domain/scheduler';

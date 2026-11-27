@@ -60,24 +60,28 @@ class Placements {
  * Splits the open sessions into groups that must be searched together: two sessions are linked when a volunteer
  * who could take both could not take them together because they overlap or fall within a travel buffer. Buffers
  * are far shorter than a day, so only sessions starting on the same or the next New York day can be linked.
+ * Overlap and buffers depend on the two sessions alone, so one shared candidate decides a pair. The rule checks
+ * go through `model`, which counts them, and `pause` is told after each pair; it returns false once the budget is
+ * spent, which abandons the grouping (`undefined`).
  */
-function searchGroups(model: ScheduleModel, open: ReadonlyArray<Session>): Array<Array<Session>> {
+function* searchGroups(model: ScheduleModel, open: ReadonlyArray<Session>, pause: () => Generator<void, boolean>): Generator<void, Array<Array<Session>> | undefined> {
   const parent = new Map(open.map(item => [item.id, item.id]));
   const root = (id: string): string => { const up = parent.get(id)!; if (up === id) {return id;} const top = root(up); parent.set(id, top); return top; };
   const byDay = new Map<string, Array<Session>>();
   for (const item of open) {byDay.set(model.day(item.id), [...byDay.get(model.day(item.id)) ?? [], item]);}
   const linked = (a: Session, b: Session) => {
     const shared = new Set(model.candidates(a.id).map(item => item.id));
-    return model.candidates(b.id).some(item => shared.has(item.id)
-      && model.blockers([{ sessionId: a.id, volunteerId: item.id }], b.id, item.id).some(found => found.rule === 'overlap' || found.rule === 'travel-buffer'));
+    const common = model.candidates(b.id).find(item => shared.has(item.id));
+    return !!common && model.blockers([{ sessionId: a.id, volunteerId: common.id }], b.id, common.id).some(found => found.rule === 'overlap' || found.rule === 'travel-buffer');
   };
   for (const [day, sessions] of byDay) {
     const next = byDay.get(Temporal.PlainDate.from(day).add({ days: 1 }).toString()) ?? [];
-    sessions.forEach((item, index) => {
+    for (const [index, item] of sessions.entries()) {
       for (const other of [...sessions.slice(index + 1), ...next]) {
+        if (!(yield* pause())) {return undefined;}
         if (root(item.id) !== root(other.id) && linked(item, other)) {parent.set(root(item.id), root(other.id));}
       }
-    });
+    }
   }
   const groups = new Map<string, Array<Session>>();
   for (const item of open) {groups.set(root(item.id), [...groups.get(root(item.id)) ?? [], item]);}
@@ -102,14 +106,27 @@ export function* optimizeSchedule(model: ScheduleModel, seed: ReadonlyArray<Prop
   }
   const kept = (item: Session) => (staffing.get(item.id) ?? []).filter(volunteerId => frozen.has(assignmentKey(item.id, volunteerId)));
   const open = model.sessions.filter(item => model.ruled(item.id) && item.requiredStaffCount > kept(item).length);
-  const groups = searchGroups(model, open).sort((a, b) => a.length - b.length || model.order.get(a[0]!.id)! - model.order.get(b[0]!.id)!);
-  const report: SearchReport = { budget, work: 0, exhausted: false, groups: groups.length, largestGroup: Math.max(0, ...groups.map(group => group.length)) };
+  const report: SearchReport = { budget, work: 0, exhausted: false, groups: 0, largestGroup: 0 };
   let improved = false, best: ScheduleScore | undefined, nextPause = sliceWork;
+  // Work is counted in rule checks, including those scoring and grouping make, plus one per upcoming session for each score.
+  const counted: ScheduleModel = { ...model, blockers: (...check) => { report.work++; return model.blockers(...check); } };
+  /** Yields every slice of work; false once the budget is spent. */
+  const pause = function* (): Generator<void, boolean> {
+    if (report.work >= budget) {return false;}
+    if (report.work >= nextPause) {nextPause = report.work + sliceWork; yield;}
+    return true;
+  };
+  const found = open.length && (yield* pause()) ? yield* searchGroups(counted, open, pause) : undefined;
+  if (!found) {
+    // Nothing to search, or no budget to group with: the seed stands.
+    report.exhausted = open.length > 0;
+    return { assignments: seed, report };
+  }
+  const groups = found.sort((a, b) => a.length - b.length || model.order.get(a[0]!.id)! - model.order.get(b[0]!.id)!);
+  report.groups = groups.length; report.largestGroup = Math.max(0, ...groups.map(group => group.length));
   const schedule = () => model.sessions.flatMap(item => (staffing.get(item.id) ?? []).map(volunteerId => ({ sessionId: item.id, volunteerId })));
   const place = (sessionId: string, volunteerId: string) => { staffing.get(sessionId)!.push(volunteerId); placements.add({ sessionId, volunteerId }); };
   const unplace = (sessionId: string, volunteerId: string) => { const list = staffing.get(sessionId)!; list.splice(list.lastIndexOf(volunteerId), 1); placements.remove(sessionId, volunteerId); };
-  // Work is counted in rule checks, including those scoring makes, plus one per upcoming session for each score.
-  const counted: ScheduleModel = { ...model, blockers: (...check) => { report.work++; return model.blockers(...check); } };
   const fits = (sessionId: string, volunteerId: string) => !counted.blockers(placements.around(sessionId, volunteerId), sessionId, volunteerId).length;
   const score = () => { report.work += model.sessions.length; return scoreSchedule(counted, schedule()); };
   // Volunteers with the same rank who are candidates for the same sessions and have no published or started

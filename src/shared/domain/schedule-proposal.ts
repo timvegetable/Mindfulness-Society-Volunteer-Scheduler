@@ -70,8 +70,7 @@ export function inputsSnapshot(inputs: SchedulingInputs): Snapshot {
 
 /**
  * The proposal the browser makes from the preview inputs: the seed allocator's schedule, improved for sessions
- * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive;
- * use `proposeSchedule` to run it in one go.
+ * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive.
  */
 export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget): Generator<void, Proposal> {
   const snapshot = inputsSnapshot(inputs);
@@ -80,14 +79,6 @@ export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget)
   const { assignments, report } = yield* optimizeSchedule(model, seed.assignments, budget);
   return assignments === seed.assignments ? { ...seed, search: report } : { assignments: [...assignments], ...deriveSchedule(snapshot, model, assignments), search: report };
 }
-export function proposeSchedule(inputs: SchedulingInputs, budget = searchBudget): Proposal {
-  const steps = proposalSearch(inputs, budget);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) {return step.value;}
-  }
-}
-
 /** Assignments grouped by session in first-seen order, which keeps a publish request well inside the 64 KiB limit. */
 export function groupAssignments(assignments: ReadonlyArray<ProposedAssignment>): Array<{ sessionId: string; volunteerIds: Array<string> }> {
   const groups = new Map<string, Array<string>>();

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { proposeSchedule, reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
+import { reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 import { checkSchedule, compareScores, scheduleModel, scoreSchedule } from '../../src/shared/domain/schedule-rules';
 import type { RuleSettings } from '../../src/shared/domain/schedule-rules';
 import { generateSchedule } from '../../src/shared/domain/scheduler';
+import { optimizeSchedule, searchBudget } from '../../src/shared/domain/schedule-search';
 import { weeklyLimit } from '../../src/shared/domain/schedule-rules';
 import { datasets } from '../comparison/datasets';
 import type { DatasetName } from '../comparison/datasets';
@@ -211,5 +213,42 @@ describe('weekly limit in the optimizing search result', () => {
   it.each(['dense-small', 'thin-roster'] as Array<DatasetName>)('keeps no third weekly session that is not needed to staff a session (%s)', name => {
     const inputs = datasets[name]();
     expect(unnecessaryOverLimit(inputs, proposeSchedule(inputs).assignments)).toEqual([]);
+  });
+});
+
+/** Runs the search on a dataset with its rule checks counted, returning how many had been made at each pause and in all. */
+function checksDuringSearch(name: DatasetName, budget: number) {
+  const inputs = datasets[name]();
+  const snapshot = inputsSnapshot(inputs);
+  const seed = generateSchedule(snapshot, inputs.now, inputs.cutoverDate);
+  const model = scheduleModel(snapshot, inputs);
+  let checks = 0;
+  const counting = { ...model, blockers: (...check: Parameters<typeof model.blockers>) => { checks++; return model.blockers(...check); } };
+  const search = optimizeSchedule(counting, seed.assignments, budget);
+  const pauses: Array<number> = [];
+  for (let step = search.next(); ; step = search.next()) {
+    if (step.done) {return { pauses, checks, seed, result: step.value };}
+    pauses.push(checks);
+  }
+}
+
+describe('grouping work in the search budget', () => {
+  it('does no rule checks and returns the seed exactly with a zero budget', () => {
+    const { checks, seed, result } = checksDuringSearch('dense-small', 0);
+    expect(checks).toBe(0);
+    expect(result.assignments).toBe(seed.assignments);
+    expect(result.report).toMatchObject({ work: 0, exhausted: true });
+  });
+  it('stops grouping when the budget runs out, within one pair of rule checks of it', () => {
+    const { checks, seed, result } = checksDuringSearch('dense-small', 50);
+    expect(result.assignments).toBe(seed.assignments);
+    expect(result.report).toMatchObject({ exhausted: true, work: checks });
+    expect(checks).toBeLessThanOrEqual(51);
+  });
+  it('pauses for the page while it groups, rather than only after grouping is done', () => {
+    const { pauses, result } = checksDuringSearch('dense-large', searchBudget);
+    expect(result.report.work).toBeGreaterThan(0);
+    // The first pause comes after about one slice of work, however many sessions there are to group.
+    expect(pauses[0]).toBeLessThan(11_000);
   });
 });
