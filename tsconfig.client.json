@@ -5,5 +5,5 @@
     "outDir": "./node_modules/.tmp/tsc-client",
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.client.tsbuildinfo"
   },
-  "include": ["src/client", "src/shared", "test/unit/client*.test.ts", "test/browser"]
+  "include": ["src/client", "src/shared", "test/unit/client*.test.ts", "test/browser", "test/comparison"]
 }

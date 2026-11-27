@@ -1,6 +1,6 @@
 # Optimizing schedule search: work budget and measurements
 
-Issue #25 replaces the seed allocator in the administrator's browser with a bounded search for sessions on or after the cutover. This note records how the search is bounded, how the budget was calibrated, and what the issue #28 comparison should read. All numbers are **local**: Node 24 and Playwright Chromium on an AMD Ryzen 7 PRO 6850U laptop, with other test runs sharing the machine. Production browsers have not been measured.
+Issue #25 replaces the seed allocator in the administrator's browser with a bounded search for sessions on or after the cutover. This note records how the search is bounded and how the budget was calibrated and then set by the issue #28 comparison ([report](scheduler-comparison.md)). All numbers are **local**: Node 24 and Playwright Chromium on an AMD Ryzen 7 PRO 6850U laptop, with other test runs sharing the machine. Production browsers have not been measured.
 
 ## What the search does
 
@@ -30,11 +30,22 @@ Search CPU per unit (Node, `process.cpuUsage`, after subtracting the seed alloca
 | Dense | 30 volunteers, 2 days × 20 sessions in one 3-hour window | 2.3 |
 | Dense, larger | 60 volunteers, 4 days × 30 sessions | 3.0 |
 
-`searchBudget` is **600,000 units**, which is about 0.6–1.8 s of search on this laptop. In Playwright Chromium, the browser check's crowded spring preview (20 two-person sessions in one hour, 20 volunteers) took 1.05–1.15 s from clicking **Preview schedule** to the result, including the preview request. The longest gap between 10 ms timer ticks during the search was 54–73 ms.
+`searchBudget` is **400,000 units**, set by the issue #28 comparison (below). It was 600,000 when #25 merged, which #28 measured at 1.4–3.0 s of search in Playwright Chromium on this laptop across the comparison datasets; 400,000 measures 0.95–2.1 s. In Playwright Chromium, the browser check's crowded spring preview (20 two-person sessions in one hour, 20 volunteers) took 1.05–1.15 s from clicking **Preview schedule** to the result at the earlier budget, including the preview request. The longest gap between 10 ms timer ticks during the search was 54–73 ms.
 
-## Known limit
+## Budget decision (issue #28)
 
-The synthetic historical-scale input needs about 2.24 million units (about 2.2 s) to finish every group, so it **stops at the default budget**. Its tiny groups have two-person sessions with about 30 candidates each, and proving that the seed's pair can't be beaten costs dozens of full scores per group. Real rosters have fewer interchangeable volunteers, so they are likely to need at least as much. The search is still valid and never worse than the seed when it stops. Issue #28 should measure real data before deciding whether to raise the budget, cheapen scoring, or accept the notice.
+The [comparison report](scheduler-comparison.md) runs the search on five synthetic datasets (no production data was authorized). Every dataset except the one-session public fixture **stops at the budget**: the search is exhaustive, so proving that a schedule cannot be improved costs far more than finding it. The report's budget investigation reruns the exhausted datasets at 400,000, 600,000, 1.5 million and 3 million units:
+
+- **Historical scale** (75 volunteers, 150 two-person sessions, groups of two sessions) needs about 1.24 million units to finish every group, and the finished search returns **the same schedule** as the search stopped at 400,000. The extra work only proves there is nothing better.
+- **Thin roster** (the weekly limit binds) is not finished even at 3 million units, and the best schedule found at 1.5 million moves one fewer published assignment (43, not 44 of 160) than at 400,000 or 600,000. At 400,000 its workload sum of squares is 2188 against 2184 at 600,000 (level 6 of 11).
+- **Dense overlap** (20–30 sessions in one three-hour window) never finishes. Multiplying the budget by 4–8 changes one level by one or two units (for example over-limit assignments 7 → 5, or sessions with no one 9 → 8 on 120 sessions), at 4–8 times the waiting time.
+
+So the budget was lowered from 600,000 to **400,000**, which is where all four exhausted datasets take 1–2 s in Chromium (the thin roster, at about 5 µs a unit, is the slowest at 2.1 s), instead of raising it to finish proofs that return the same answer. The cost is at most a few units at the 6th objective level on the thin roster. Grouping was not changed: the groups of the historical-scale dataset are already as small as the overlap and travel-buffer rules allow.
+
+Two consequences to know about:
+
+- Preview shows "Stopped at the search limit" on any term-sized roster, because the search cannot finish. The notice is correct, since the schedule is valid and at least as good as greedy, and there is nothing to act on.
+- A group that reaches its equal share stops even when later groups finish cheaply and leave budget over, and the leftover only passes forward. This does not waste work at 400,000 or 600,000 (all of it is used), but at 3 million units the thin roster stops at 1.44 million. Carrying leftover back to stopped groups would use it; it would only matter if the budget is raised.
 
 ## Interface for the comparison (#28)
 
@@ -48,4 +59,4 @@ The synthetic historical-scale input needs about 2.24 million units (about 2.2 s
 | `groups` | Groups of open sessions after the cutover |
 | `largestGroup` | Sessions in the largest group |
 
-`proposeSchedule(inputs, 0)` returns exactly the seed allocator's output. Score both with `scoreSchedule(scheduleModel(snapshot, settings), assignments)` and check validity with `reviewProposal`. Browser search time is not part of the report: measure it around `proposalSearch` in a browser.
+`proposeSchedule(inputs, 0)` returns exactly the seed allocator's output. Score both with `scoreSchedule(scheduleModel(snapshot, settings), assignments)` and check validity with `reviewProposal`. Browser search time is not part of the report: `test/browser/scheduler-comparison.spec.ts` measures it around `proposalSearch` in Chromium and records it with the comparison.

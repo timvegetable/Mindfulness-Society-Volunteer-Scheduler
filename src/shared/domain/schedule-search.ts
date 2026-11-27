@@ -7,9 +7,10 @@ import type { ScheduleModel, ScheduleScore } from './schedule-rules';
  * Work the search may do, in counted operations rather than time, so every browser reaches the same result.
  * One unit is one hard-rule check (`blockers`), whether to place a volunteer or to score a schedule, and
  * scoring also costs one per upcoming session. Sized to take
- * about 1–2 seconds on a typical laptop (see `docs/performance/schedule-search.md`).
+ * about 1–2 seconds on a typical laptop (see `docs/performance/schedule-search.md` and
+ * `docs/performance/scheduler-comparison.md`).
  */
-export const searchBudget = 600_000;
+export const searchBudget = 400_000;
 /** Work between pauses, so a caller can yield to the page: about 10–30 ms. */
 const sliceWork = 10_000;
 

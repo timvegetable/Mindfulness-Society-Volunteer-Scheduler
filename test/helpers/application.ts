@@ -46,6 +46,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
   let now = new Date(options.instant ?? '2026-10-04T12:00:00.000Z');
   let fetchFails = options.fetchFails ?? false;
   let emailFails = options.emailFails ?? false;
+  let config: Partial<AppConfig> = options.config ?? {};
   const layer = Layer.mergeAll(
     Layer.succeed(Database, local.service),
     Layer.succeed(AuthService, { verify: credential => Object.hasOwn(emails, credential)
@@ -63,7 +64,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
     }) }),
   );
   async function rawRequest(raw: unknown): Promise<string> {
-    return Effect.runPromise(dispatchResponse(raw, { ...testConfig, ...options.config }).pipe(Effect.provide(layer)));
+    return Effect.runPromise(dispatchResponse(raw, { ...testConfig, ...config }).pipe(Effect.provide(layer)));
   }
   async function request<O extends Operation>(operation: O, payload: unknown = {}, actor: Actor = 'admin', metadata: { expectedRevision?: number; idempotencyKey?: string } = {}): Promise<ApiResult<O>> {
     const revision = (await Effect.runPromise(local.service.read)).dataRevision;
@@ -72,7 +73,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
       : { operation, payload, credential: actor, ...metadata };
     return JSON.parse(await rawRequest(raw)) as ApiResult<O>;
   }
-  return { ...local, layer, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, setEmailFails: (value: boolean) => { emailFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };
+  return { ...local, layer, setConfig: (value: Partial<AppConfig>) => { config = { ...config, ...value }; }, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, setEmailFails: (value: boolean) => { emailFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };
 }
 export type Application = Awaited<ReturnType<typeof createApplication>>;
 

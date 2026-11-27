@@ -1,0 +1,29 @@
+{
+  "environment": {
+    "browser": "Chromium 156.0.8078.4",
+    "cpu": "AMD Ryzen 7 PRO 6850U with Radeon Graphics",
+    "node": "v24.22.3"
+  },
+  "results": {
+    "public-fixture": {
+      "seedMs": 0,
+      "searchMs": 0
+    },
+    "historical-scale": {
+      "seedMs": 120,
+      "searchMs": 1020
+    },
+    "thin-roster": {
+      "seedMs": 20,
+      "searchMs": 2110
+    },
+    "dense-small": {
+      "seedMs": 20,
+      "searchMs": 950
+    },
+    "dense-large": {
+      "seedMs": 180,
+      "searchMs": 1570
+    }
+  }
+}

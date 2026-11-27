@@ -46,18 +46,26 @@ export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): Sc
 export interface Proposal extends ScheduleOutput { search: SearchReport }
 
 /**
- * The proposal the browser makes from the preview inputs: the seed allocator's schedule, improved for sessions
- * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive;
- * use `proposeSchedule` to run it in one go.
+ * The snapshot a proposal is made and checked against: the inputs, with volunteers in ID order so the work the
+ * search counts (and so where it stops) never depends on input order.
  */
-export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget): Generator<void, Proposal> {
-  // Volunteers in ID order, so the work the search counts (and so where it stops) never depends on input order.
+export function inputsSnapshot(inputs: SchedulingInputs): Snapshot {
   const snapshot: Snapshot = { ...emptySnapshot(), sessions: [...inputs.sessions], volunteers: [...inputs.volunteers].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     recurringAvailability: [...inputs.recurringAvailability], availabilityExceptions: [...inputs.availabilityExceptions] };
   if (inputs.publishedRevision > 0) {
     snapshot.schedulingRuns = [{ id: 'published', inputRevision: 0, outputRevision: inputs.publishedRevision, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] }];
     snapshot.assignments = inputs.published.map((row, index) => ({ id: `published-${index}`, ...row, scheduleRevision: inputs.publishedRevision, status: 'assigned' }));
   }
+  return snapshot;
+}
+
+/**
+ * The proposal the browser makes from the preview inputs: the seed allocator's schedule, improved for sessions
+ * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive;
+ * use `proposeSchedule` to run it in one go.
+ */
+export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget): Generator<void, Proposal> {
+  const snapshot = inputsSnapshot(inputs);
   const seed = generateSchedule(snapshot, inputs.now, inputs.cutoverDate);
   const model = scheduleModel(snapshot, inputs);
   const { assignments, report } = yield* optimizeSchedule(model, seed.assignments, budget);

@@ -19,6 +19,9 @@
     "dev:browser": "node scripts/dev.mjs --browser",
     "dev:browser:status": "node scripts/dev.mjs --browser --check",
     "test:browser": "playwright test",
+    "compare:scheduler": "vitest run test/unit/scheduler-comparison.test.ts --update",
+    "compare:scheduler:budget": "COMPARISON_BUDGET=1 vitest run test/unit/scheduler-comparison.test.ts --update",
+    "compare:scheduler:browser": "COMPARISON_BROWSER_REPORT=1 playwright test scheduler-comparison.spec.ts --project=desktop",
     "format:css": "prettier --write src/client/style.css",
     "format:check": "prettier --check src/client/style.css",
     "prepare": "husky"

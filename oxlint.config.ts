@@ -30,7 +30,8 @@ export default defineConfig({
     'landmines/no-cold-start-in-test': ['error', { allow: { 'test/integration/operator-cleanup.test.ts': 3 } }],
 
     // Local Miniflare workerd D1/Queue integration suites run in parallel and exceed Vitest's 5s default.
-    'landmines/no-flake-masking': ['error', { allow: { 'vitest.config.ts': 2 } }],
+    // scheduler-comparison.test.ts: the opt-in budget investigation (npm run compare:scheduler:budget) runs for about a minute.
+    'landmines/no-flake-masking': ['error', { allow: { 'vitest.config.ts': 2, 'test/unit/scheduler-comparison.test.ts': 1 } }],
   },
   overrides: [
     {

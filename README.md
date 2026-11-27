@@ -95,7 +95,7 @@ All application dates and intervals use the fixed `America/New_York` time zone, 
 | `ADMIN_EMAILS` | Comma-separated administrative notification recipients |
 | `APP_URL` | Public application origin, such as `https://scheduler.example.org`; schedule change emails link volunteers to it |
 | `EMAIL_FROM` | Verified Resend sender address |
-| `SCHEDULE_CUTOVER_DATE` | `2027-01-01`; sessions dated on or after it follow the travel-buffer, weekly-limit, rank-3 and 14-day freeze rules. Omitted means `2027-01-01` |
+| `SCHEDULE_CUTOVER_DATE` | `2027-01-01`; sessions dated on or after it follow the travel-buffer, weekly-limit, rank-3 and 14-day freeze rules. Omitted means `2027-01-01`. A far-future date rolls back to seed-greedy scheduling; see [switching and rollback](#switching-spring-scheduling-to-the-optimizing-scheduler-and-rolling-it-back) |
 | `EMAIL_API_KEY` | Resend API key, a Worker secret |
 | `EMAIL_PROVIDER` | `resend` by default; `gmail` selects Gmail API delivery |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Worker secrets for the authorized Gmail sender |
@@ -259,5 +259,19 @@ npx wrangler deploy --config wrangler.main.production.local.json
 ```
 
 Verify the same-origin client, Google sign-in, role-specific reads, and the current schedule. Any live mutation or notification test requires its own explicit approval. Keep the previous Worker version available for rollback; restoring application code does not restore database data.
+
+### Switching spring scheduling to the optimizing scheduler, and rolling it back
+
+Sessions dated on or after `SCHEDULE_CUTOVER_DATE` are scheduled by the optimizing search, and earlier sessions by the seed allocator, with published assignments kept. The tracked `wrangler.jsonc` sets `2027-01-01`, and omitting the variable means the same date. The [comparison report](docs/performance/scheduler-comparison.md) records the optimizing scheduler against the seed allocator on synthetic datasets; no production data was used for it, and [the search note](docs/performance/schedule-search.md) explains the work budget it chose. Both the switch and the rollback are production changes that need the operator's explicit approval for that action:
+
+1. Confirm the private production config either omits `SCHEDULE_CUTOVER_DATE` or sets it to `2027-01-01`. Run the read-only preflight for the config, the full validation suite and a dry run.
+2. After separate explicit deployment approval, deploy the main Worker as above. Administrators then preview, review and publish as before; a preview of spring sessions says "Optimizing…" and may say that it stopped at the search limit, which is expected at term size and still gives a valid schedule at least as good as the seed allocator's. A published fall schedule is not changed by previewing or publishing spring.
+
+To roll back, set `SCHEDULE_CUTOVER_DATE` in the private config to a far-future date such as `2099-01-01` and deploy the main Worker (the same explicit deployment approval applies). Previews after the deploy schedule every session with the seed allocator and the old rules and do not search. Revisions already published are not rewritten, and sessions already published, including ones the optimizing scheduler staffed, are kept as published by the rule that keeps published assignments before the cutover, so a rollback does not reshuffle them. A preview made before the deploy still carries the old cutover: ask administrators to preview again after it. To switch back, restore `2027-01-01` and deploy again.
+
+```sh
+# PRODUCTION DEPLOYMENT: explicit approval required, for the switch and for the rollback alike.
+npx wrangler deploy --config wrangler.main.production.local.json
+```
 
 Production data is protected by D1 Time Travel (7 days) and weekly exports to a private R2 bucket (12 weeks). Setting up the backup bucket, token and secrets, approving the first backup run, and every restore are operator actions; see [Production D1 backups](docs/operations/d1-backups.md) for where backups live and how to check and restore them.
