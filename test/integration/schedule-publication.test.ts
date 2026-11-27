@@ -111,7 +111,7 @@ describe('publishing the schedule the administrator reviewed', () => {
       const app = await application();
       const preview = success(await app.request('admin.schedule.preview'));
       success(await app.request('volunteer.calendar.enable', {}, 'volunteer'));
-      expect((await app.request('admin.schedule.rerun', { schedulingInputRevision: 0, publishedRevision: 0, assignments: groupAssignments(proposeSchedule(preview).assignments) })).ok).toBe(true);
+      expect((await app.request('admin.schedule.rerun', { schedulingInputRevision: 0, publishedRevision: 0, cutoverDate: preview.cutoverDate, assignments: groupAssignments(proposeSchedule(preview).assignments) })).ok).toBe(true);
     });
     it('answers an already-open preview from the previous client version with a refresh-and-preview-again error', async () => {
       const app = await application(); const before = await app.read();
@@ -129,7 +129,7 @@ describe('publishing the schedule the administrator reviewed', () => {
       const proposal = proposeSchedule(preview).assignments;
       expect(proposal.map(row => row.sessionId)).toEqual(['session-1', 'session-2']);
       app.setNow('2026-10-05T15:00:00.000Z');
-      const published = success(await app.request('admin.schedule.rerun', { schedulingInputRevision: 0, publishedRevision: 0, assignments: groupAssignments(proposal) }));
+      const published = success(await app.request('admin.schedule.rerun', { schedulingInputRevision: 0, publishedRevision: 0, cutoverDate: preview.cutoverDate, assignments: groupAssignments(proposal) }));
       expect((await publishedRows(app)).assignments.map(row => row.sessionId)).toEqual(['session-2']);
       expect(published.shortfalls).toEqual([]);
     });
@@ -188,7 +188,7 @@ describe('publishing the schedule the administrator reviewed', () => {
     it('can never be submitted, added, altered or removed directly', async () => {
       const app = await application();
       const preview = success(await app.request('admin.schedule.preview'));
-      const payload = { schedulingInputRevision: 0, publishedRevision: 0, assignments: groupAssignments(proposeSchedule(preview).assignments) };
+      const payload = { schedulingInputRevision: 0, publishedRevision: 0, cutoverDate: preview.cutoverDate, assignments: groupAssignments(proposeSchedule(preview).assignments) };
       const before = await app.read();
       for (const extra of [{ backups: [{ sessionId: 'session-1', volunteerId: 'volunteer-3', position: 1 }] }, { shortfalls: [] }, { publishedBy: 'someone' }]) {
         expect(await app.request('admin.schedule.rerun', { ...payload, ...extra })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });

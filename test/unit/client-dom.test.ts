@@ -292,7 +292,7 @@ describe('client DOM behaviors', () => {
     await signIn(); click('Preview schedule'); await settle(); click('Publish schedule'); await settle();
     const publication = requests.find(item => item.operation === 'admin.schedule.rerun');
     // Alice is away, so Bob takes the first of the three sessions that share the hour; he cannot also take the other two, which overlap it.
-    expect(publication?.payload).toEqual({ schedulingInputRevision: 5, publishedRevision: 3, assignments: [{ sessionId: 'legacy', volunteerIds: ['v2'] }] });
+    expect(publication?.payload).toEqual({ schedulingInputRevision: 5, publishedRevision: 3, cutoverDate: '2027-01-01', assignments: [{ sessionId: 'legacy', volunteerIds: ['v2'] }] });
   });
   it('lists the scheduling rules a rejected publication broke', async () => {
     roles = ['administrator']; confirmAnswer = true;
