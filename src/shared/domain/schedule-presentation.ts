@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { isISODate } from './dates';
-import type { Session, Weekday } from './models';
+import { shortfallReasons } from './models';
+import type { Session, Shortfall, ShortfallReason, Weekday } from './models';
 import type { RuleName } from './schedule-rules';
 
 export interface ScheduleOccurrence {
@@ -8,6 +9,8 @@ export interface ScheduleOccurrence {
   assignedVolunteerIds: ReadonlyArray<string>;
   orderedBackupVolunteerIds: ReadonlyArray<string>;
   unfilledCount: number;
+  /** Why the session is short, when it is and the schedule recorded it. */
+  shortfall?: Shortfall;
 }
 
 export type GroupedScheduleRow =
@@ -41,6 +44,7 @@ function signature(row: ScheduleOccurrence): string {
     [...row.assignedVolunteerIds].sort(),
     row.orderedBackupVolunteerIds,
     row.unfilledCount,
+    row.shortfall?.reasons ?? null,
   ]);
 }
 
@@ -105,3 +109,20 @@ export const ruleDescriptions: Record<RuleName, string> = {
   'weekly-ceiling': 'would have more than 3 sessions that week',
   'frozen-dropped': 'has a kept assignment that this schedule removes',
 };
+
+const reasonText: Record<ShortfallReason, string> = {
+  'covering-elsewhere': 'covering a session that would otherwise have no one',
+  'overlap': 'already assigned to an overlapping session',
+  'travel-buffer': 'blocked by travel buffer',
+  'rank-3-pair': 'would pair two rank-3 volunteers',
+  'weekly-limit': 'at weekly limit',
+  'unassigned': 'free but not assigned',
+};
+
+/** What an administrator reads under a shortfall: how short, who was available, and why each was not placed. */
+export function shortfallText({ required, missing, reasons }: Shortfall): string {
+  const short = `Short ${missing} of ${required}.`;
+  if (!reasons) {return `${short} Reasons were not recorded for this schedule.`;}
+  if (!reasons.available) {return `${short} No one available.`;}
+  return `${short} ${reasons.available} available: ${shortfallReasons.filter(reason => reasons.counts[reason]).map(reason => `${reasons.counts[reason]} ${reasonText[reason]}`).join(', ')}.`;
+}

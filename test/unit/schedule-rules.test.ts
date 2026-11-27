@@ -335,6 +335,9 @@ const cancelled = (volunteers: Array<Volunteer>, backups: Array<string>, assigne
 };
 const promote = (input: Snapshot) => selectBackup(input, week[2]!, settings);
 
+const reasonsFor = (input: Snapshot, assignments: Array<ProposedAssignment>) =>
+  derive(input, assignments).shortfalls.find(shortfall => shortfall.sessionId === 'target')?.reasons;
+
 describe('backups and shortfalls derived from accepted assignments', () => {
 
   it('keeps volunteers already at 2 sessions that week on the list, after everyone under the limit', () => {
@@ -356,8 +359,56 @@ describe('backups and shortfalls derived from accepted assignments', () => {
   it('derives shortfalls from the accepted assignments only', () => {
     const input = snapshot([volunteer('a'), volunteer('b')], [session('two', '10:00', '11:00', { requiredStaffCount: 2 }), session('one', '12:00', '13:00'), session('none', '14:00', '15:00', { requiredStaffCount: 0 })]);
     expect(derive(input, [pair('two', 'a')]).shortfalls).toEqual([
-      { sessionId: 'two', required: 2, assigned: 1, missing: 1 }, { sessionId: 'one', required: 1, assigned: 0, missing: 1 }]);
+      { sessionId: 'two', required: 2, assigned: 1, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } },
+      { sessionId: 'one', required: 1, assigned: 0, missing: 1, reasons: { available: 2, counts: { unassigned: 2 } } }]);
     expect(derive(input, [pair('two', 'a'), pair('two', 'b'), pair('one', 'a')]).shortfalls).toEqual([]);
+  });
+  describe('why each shortfall happened', () => {
+    // `target` is a 10:00–11:00 session on Wednesday 2027-01-06 that one volunteer is short for.
+    const target = on('2027-01-06', 'target');
+
+    it('says no one is available when no eligible volunteer can attend the whole session', () => {
+      const input = snapshot([volunteer('a')], [target]);
+      input.availabilityExceptions = [{ id: 'away', volunteerId: 'a', date: '2027-01-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: zone }];
+      expect(reasonsFor(input, [])).toEqual({ available: 0, counts: {} });
+    });
+    it('counts volunteers at the weekly limit', () => {
+      const input = snapshot([volunteer('a')], [on('2027-01-04', 'mon'), on('2027-01-05', 'tue'), target]);
+      expect(reasonsFor(input, assign('a', 'mon', 'tue'))).toEqual({ available: 1, counts: { 'weekly-limit': 1 } });
+    });
+    it('counts volunteers blocked by a travel buffer', () => {
+      const input = snapshot([volunteer('a'), volunteer('b')], [session('far', '08:30', '09:30', { date: '2027-01-06', centerId: 'c2', requiredStaffCount: 2 }), target]);
+      expect(reasonsFor(input, [...assign('a', 'far'), ...assign('b', 'far')])).toEqual({ available: 2, counts: { 'travel-buffer': 2 } });
+    });
+    it('counts volunteers already assigned to an overlapping session that others also staff', () => {
+      const input = snapshot([volunteer('a'), volunteer('b')], [session('busy', '10:30', '11:30', { date: '2027-01-06', requiredStaffCount: 2 }), target]);
+      expect(reasonsFor(input, [...assign('a', 'busy'), ...assign('b', 'busy')])).toEqual({ available: 2, counts: { overlap: 2 } });
+    });
+    it('counts a volunteer who is the only one assigned to an overlapping session separately', () => {
+      const input = snapshot([volunteer('a')], [session('busy', '10:30', '11:30', { date: '2027-01-06' }), target]);
+      expect(reasonsFor(input, assign('a', 'busy'))).toEqual({ available: 1, counts: { 'covering-elsewhere': 1 } });
+    });
+    it('counts a rank-3 volunteer who would join another rank-3 volunteer', () => {
+      const input = snapshot([volunteer('a', 3), volunteer('b', 3)], [{ ...target, requiredStaffCount: 2 }]);
+      expect(reasonsFor(input, assign('a', 'target'))).toEqual({ available: 1, counts: { 'rank-3-pair': 1 } });
+    });
+    it('counts free volunteers the schedule left unassigned, and leaves out those already in the session', () => {
+      const input = snapshot([volunteer('a'), volunteer('b')], [{ ...target, requiredStaffCount: 2 }]);
+      expect(reasonsFor(input, assign('a', 'target'))).toEqual({ available: 1, counts: { unassigned: 1 } });
+    });
+    it('does not apply the weekly limit before the cutover', () => {
+      const early = [on('2026-12-21', 'early0'), on('2026-12-22', 'early1'), on('2026-12-23', 'early2')];
+      const input = snapshot([volunteer('a')], early);
+      expect(derive(input, assign('a', 'early0', 'early1')).shortfalls).toEqual([
+        { sessionId: 'early2', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } }]);
+    });
+    it('breaks one shortfall down by reason, in a fixed order', () => {
+      const input = snapshot([volunteer('a'), volunteer('b'), volunteer('c'), volunteer('d')],
+        [on('2027-01-04', 'mon'), on('2027-01-05', 'tue'), session('far', '08:30', '09:30', { date: '2027-01-06', centerId: 'c2', requiredStaffCount: 2 }), target]);
+      const reasons = reasonsFor(input, [...assign('a', 'mon', 'tue'), ...assign('b', 'mon', 'tue'), ...assign('c', 'far'), ...assign('d', 'far')]);
+      expect(reasons).toEqual({ available: 4, counts: { 'travel-buffer': 2, 'weekly-limit': 2 } });
+      expect(Object.keys(reasons!.counts)).toEqual(['travel-buffer', 'weekly-limit']);
+    });
   });
   describe('promotion after a cancellation', () => {
     it('promotes someone under the limit ahead of an earlier-listed volunteer at the limit', () => {

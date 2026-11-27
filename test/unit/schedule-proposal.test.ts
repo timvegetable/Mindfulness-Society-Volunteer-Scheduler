@@ -82,7 +82,7 @@ describe('reviewing a proposal for publication', () => {
     expect(result.derived).toEqual({
       backups: [{ sessionId: 'first', volunteerId: 'a', position: 1 }, { sessionId: 'first', volunteerId: 'c', position: 2 },
         { sessionId: 'second', volunteerId: 'b', position: 1 }, { sessionId: 'second', volunteerId: 'c', position: 2 }],
-      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1 }] });
+      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1, reasons: { available: 2, counts: { unassigned: 2 } } }] });
   });
   it('quietly drops assignments for sessions that started since the preview', () => {
     const input = busy();

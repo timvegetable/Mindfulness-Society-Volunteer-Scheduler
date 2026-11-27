@@ -3,7 +3,8 @@ import type { AvailabilityException, WeeklyInterval, Assignment, Shortfall } fro
 import { sessionCenters } from '../../../shared/domain/session-label';
 import { normalizeWeeklyIntervals } from '../../../shared/domain/intervals';
 import { instantFor, sessionsStartingAfter } from '../../../shared/domain/availability';
-import { selectBackup } from '../../../shared/domain/scheduler';
+import { scheduleModel } from '../../../shared/domain/schedule-rules';
+import { deriveShortfalls, selectBackup } from '../../../shared/domain/scheduler';
 import { IdGenerator } from '../../services/IdGenerator';
 import { attempt, currentAssignments, currentRun, fail } from './context';
 import type { HandlerContext } from './context';
@@ -94,13 +95,18 @@ export function cancelAssignment(ctx: HandlerContext, input: { assignmentId: str
       const row = ctx.state.backups.find((item) => item.id === remaining.id);
       if (row) {row.position = remaining.position;}
     }
-    const assigned = currentAssignments(ctx.state).filter((row) => row.sessionId === session.id && row.status === 'assigned').length;
-    const shortfall: Shortfall | null = assigned < session.requiredStaffCount ? {
-      sessionId: session.id, required: session.requiredStaffCount, assigned, missing: session.requiredStaffCount - assigned,
-    } : null;
     const run = currentRun(ctx.state);
+    // Any upcoming session's reasons can change when this volunteer is freed or the promoted one is placed, so every one is recomputed.
+    const model = scheduleModel(ctx.state, { now: ctx.now.toISOString(), cutoverDate: ctx.config.scheduleCutoverDate });
+    const upcoming = deriveShortfalls(model, model.published);
+    const assigned = currentAssignments(ctx.state).filter((row) => row.sessionId === session.id && row.status === 'assigned').length;
+    // A session that has already started is not explained: it is not recomputed by the rules, only counted.
+    const shortfall: Shortfall | null = upcoming.find((row) => row.sessionId === session.id) ?? (!model.order.has(session.id) && assigned < session.requiredStaffCount ? {
+      sessionId: session.id, required: session.requiredStaffCount, assigned, missing: session.requiredStaffCount - assigned,
+    } : null);
     if (run) {
-      run.shortfalls = [...run.shortfalls.filter((row) => row.sessionId !== session.id), ...(shortfall ? [shortfall] : [])];
+      run.shortfalls = [...run.shortfalls.filter((row) => !model.order.has(row.sessionId) && row.sessionId !== session.id), ...upcoming,
+        ...(shortfall && !model.order.has(session.id) ? [shortfall] : [])];
       if (promotedAssignment) {run.assignmentIds.push(promotedAssignment.id);}
     }
     return { assignment, exception, promotedAssignment, shortfall };
