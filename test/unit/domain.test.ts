@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeIntervals, normalizeWeeklyIntervals, subtractIntervals, timeMinutes, coversInterval } from '../../src/shared/domain/intervals';
-import { availableForSession, eligibleVolunteer, overlayExceptions, sessionsOverlap, instantMilliseconds, futureStartCheck, sessionsStartingAfter } from '../../src/shared/domain/availability';
-import { currentAssignments, currentRun, generateSchedule, schedulableSessions, selectBackup } from '../../src/shared/domain/scheduler';
-import { candidateCoverage, candidateSession, confirmedDateCoverage, nextOccurrence } from '../../src/shared/domain/candidates';
+import { availableForSession, eligibleVolunteer, sessionsOverlap, instantMilliseconds, sessionsStartingAfter } from '../../src/shared/domain/availability';
+import { currentAssignments, currentRun, generateSchedule, selectBackup } from '../../src/shared/domain/scheduler';
+import { candidateCoverage, candidateSession, confirmedDateCoverage } from '../../src/shared/domain/candidates';
 import { computeInsights } from '../../src/shared/domain/insights';
-import { emptySnapshot, type Candidate, type Session, type Snapshot, type Volunteer } from '../../src/shared/domain/models';
+import { emptySnapshot } from '../../src/shared/domain/models';
+import type { Candidate, Session, Snapshot, Volunteer } from '../../src/shared/domain/models';
 
 const zone = 'America/New_York';
 const now = '2026-10-04T12:00:00Z';
@@ -24,7 +25,7 @@ describe('interval normalization', () => {
     expect(normalizeIntervals([interval('14:00', '15:00'), interval('11:00', '12:00'), interval('09:00', '10:30'), interval('10:00', '11:00')])).toEqual([interval('09:00', '12:00'), interval('14:00', '15:00')]);
   });
   it('rejects malformed, overnight, and zero-length intervals', () => {
-    for (const value of [interval('25:00', '26:00'), interval('10:00', '10:00'), interval('22:00', '01:00'), interval('9:00', '10:00')]) expect(() => normalizeIntervals([value])).toThrow(RangeError);
+    for (const value of [interval('25:00', '26:00'), interval('10:00', '10:00'), interval('22:00', '01:00'), interval('9:00', '10:00')]) {expect(() => normalizeIntervals([value])).toThrow(RangeError);}
     expect(() => timeMinutes('09:60')).toThrow(RangeError);
   });
   it('groups weekly intervals by weekday and timezone without mutating input', () => {
@@ -41,12 +42,37 @@ describe('interval normalization', () => {
 });
 
 describe('availability and dated exceptions', () => {
-  it('unavailability removes part of recurring availability', () => expect(overlayExceptions([interval('09:00', '12:00')], [{ kind: 'unavailable', ...interval('10:00', '11:00') }])).toEqual([interval('09:00', '10:00'), interval('11:00', '12:00')]));
-  it('available exceptions add and merge time', () => expect(overlayExceptions([interval('10:00', '11:00')], [{ kind: 'available', ...interval('09:00', '10:00') }, { kind: 'available', ...interval('10:30', '12:00') }])).toEqual([interval('09:00', '12:00')]));
+  it('unavailability removes part of recurring availability', () => {
+    const input = snapshot([volunteer('a')]);
+    input.recurringAvailability = [{ id: 'r1', volunteerId: 'a', weekday: 1, start: '09:00', end: '12:00', timeZone: zone }];
+    input.availabilityExceptions = [{ id: 'e1', volunteerId: 'a', date: '2026-10-05', kind: 'unavailable', ...interval('10:00', '11:00'), timeZone: zone }];
+    expect(availableForSession(input, 'a', session('s-before', 1, '09:00', '10:00'))).toBe(true);
+    expect(availableForSession(input, 'a', session('s-blocked', 1, '10:00', '11:00'))).toBe(false);
+    expect(availableForSession(input, 'a', session('s-after', 1, '11:00', '12:00'))).toBe(true);
+  });
+  it('available exceptions add and merge time', () => {
+    const input = snapshot([volunteer('a')]);
+    input.recurringAvailability = [{ id: 'r1', volunteerId: 'a', weekday: 1, start: '10:00', end: '11:00', timeZone: zone }];
+    input.availabilityExceptions = [
+      { id: 'e1', volunteerId: 'a', date: '2026-10-05', kind: 'available', ...interval('09:00', '10:00'), timeZone: zone },
+      { id: 'e2', volunteerId: 'a', date: '2026-10-05', kind: 'available', ...interval('10:30', '12:00'), timeZone: zone },
+    ];
+    expect(availableForSession(input, 'a', session('s-merged', 1, '09:00', '12:00'))).toBe(true);
+    expect(availableForSession(input, 'a', session('s-outside', 1, '08:30', '12:00'))).toBe(false);
+  });
   it('normalizes overlapping exceptions independently of order', () => {
-    const exceptions = [{ kind: 'available' as const, ...interval('08:00', '11:00') }, { kind: 'unavailable' as const, ...interval('09:00', '10:00') }, { kind: 'unavailable' as const, ...interval('09:30', '10:30') }];
-    expect(overlayExceptions([], exceptions)).toEqual([interval('08:00', '09:00'), interval('10:30', '11:00')]);
-    expect(overlayExceptions([], [...exceptions].reverse())).toEqual(overlayExceptions([], exceptions));
+    const exceptions = [
+      { id: 'e1', volunteerId: 'a', date: '2026-10-05', kind: 'available' as const, ...interval('08:00', '11:00'), timeZone: zone },
+      { id: 'e2', volunteerId: 'a', date: '2026-10-05', kind: 'unavailable' as const, ...interval('09:00', '10:00'), timeZone: zone },
+      { id: 'e3', volunteerId: 'a', date: '2026-10-05', kind: 'unavailable' as const, ...interval('09:30', '10:30'), timeZone: zone },
+    ];
+    for (const ordered of [exceptions, [...exceptions].reverse()]) {
+      const input = { recurringAvailability: [], availabilityExceptions: ordered };
+      expect(availableForSession(input, 'a', session('s-early', 1, '08:00', '09:00'))).toBe(true);
+      expect(availableForSession(input, 'a', session('s-blocked-1', 1, '09:00', '10:30'))).toBe(false);
+      expect(availableForSession(input, 'a', session('s-blocked-2', 1, '10:00', '10:30'))).toBe(false);
+      expect(availableForSession(input, 'a', session('s-late', 1, '10:30', '11:00'))).toBe(true);
+    }
   });
   it('applies exceptions only to their volunteer/date/timezone', () => {
     const input = snapshot();
@@ -189,14 +215,14 @@ describe('candidate coverage and confirmation date', () => {
     expect(candidateCoverage(input, candidate(2))).toEqual({ volunteers: [], requestedCount: 2, shortfall: 2 });
   });
   it('uses the same weekday before or at start, then the following week after start', () => {
-    expect(nextOccurrence(candidate(), '2026-10-05T13:59:00Z')).toBe('2026-10-05');
-    expect(nextOccurrence(candidate(), '2026-10-05T14:00:00Z')).toBe('2026-10-05');
-    expect(nextOccurrence(candidate(), '2026-10-05T14:00:01Z')).toBe('2026-10-12');
-    expect(nextOccurrence(candidate(), '2026-10-06T12:00:00Z')).toBe('2026-10-12');
+    expect(candidateSession(candidate(), 'Center One', '2026-10-05T13:59:00Z').date).toBe('2026-10-05');
+    expect(candidateSession(candidate(), 'Center One', '2026-10-05T14:00:00Z').date).toBe('2026-10-05');
+    expect(candidateSession(candidate(), 'Center One', '2026-10-05T14:00:01Z').date).toBe('2026-10-12');
+    expect(candidateSession(candidate(), 'Center One', '2026-10-06T12:00:00Z').date).toBe('2026-10-12');
   });
   it('handles timezone offsets through daylight-saving changes', () => {
-    expect(nextOccurrence(candidate(), '2026-11-02T14:30:00Z')).toBe('2026-11-02');
-    expect(nextOccurrence(candidate(), '2026-11-02T15:30:00Z')).toBe('2026-11-09');
+    expect(candidateSession(candidate(), 'Center One', '2026-11-02T14:30:00Z').date).toBe('2026-11-02');
+    expect(candidateSession(candidate(), 'Center One', '2026-11-02T15:30:00Z').date).toBe('2026-11-09');
   });
   it('creates exactly one dated locked session with deterministic ID', () => {
     expect(candidateSession(candidate(), 'Center One', now)).toMatchObject({ id: 'session-candidate1-2026-10-05', date: '2026-10-05', sourceCandidateId: 'candidate1', title: 'Center One', status: 'locked' });
@@ -225,24 +251,26 @@ describe('current insights', () => {
   });
 });
 
+const probeSession = (date: string, start: string, timeZone: string) => ({ ...session(), date, start, timeZone });
+
 describe('New York daylight-saving conversion across repeated calculations', () => {
   it('keeps the dashboard date shortcut equivalent across DST, UTC midnight and distant dates', () => {
     for (const at of ['2026-03-08T07:15:00Z', '2026-03-08T07:45:00Z', '2026-11-01T05:15:00Z', '2026-11-01T06:15:00Z', '2026-10-17T00:01:00Z', '2026-10-17T23:59:00Z']) {
-      const now = Date.parse(at), later = futureStartCheck(now);
+      const now = Date.parse(at);
       for (const date of ['0000-02-29', '2026-01-01', '2026-03-08', '2026-10-16', '2026-10-17', '2026-10-18', '2026-11-01', '2026-12-31']) {
-        for (const time of ['00:00', '01:30', '02:30', '12:00', '23:59']) expect(later(date, time, zone)).toBe(instantMilliseconds(date, time, zone) > now);
+        for (const time of ['00:00', '01:30', '02:30', '12:00', '23:59']) {expect(sessionsStartingAfter([probeSession(date, time, zone)], now).length === 1).toBe(instantMilliseconds(date, time, zone) > now);}
       }
-      expect(() => later('2026-02-30', '12:00', zone)).toThrow();
-      expect(() => later('2026-12-31', '25:00', zone)).toThrow();
-      expect(later('2026-12-31', '12:00', 'Europe/London')).toBe(instantMilliseconds('2026-12-31', '12:00', 'Europe/London') > now);
+      expect(() => sessionsStartingAfter([probeSession('2026-02-30', '12:00', zone)], now)).toThrow();
+      expect(() => sessionsStartingAfter([probeSession('2026-12-31', '25:00', zone)], now)).toThrow();
+      expect(sessionsStartingAfter([probeSession('2026-12-31', '12:00', 'Europe/London')], now).length === 1).toBe(instantMilliseconds('2026-12-31', '12:00', 'Europe/London') > now);
     }
   });
   it('keeps spring gaps and autumn repeated hours consistent in future-session selection', () => {
     expect(instantMilliseconds('2026-03-08', '02:30', zone)).toBe(Date.parse('2026-03-08T07:30:00Z'));
     const autumn = { ...session('fall-session', 1, '01:30', '02:30'), date: '2026-11-01' };
     for (let repeat = 0; repeat < 2; repeat++) {
-      expect(schedulableSessions({ sessions: [autumn] }, '2026-11-01T05:15:00Z')).toEqual([autumn]);
-      expect(schedulableSessions({ sessions: [autumn] }, '2026-11-01T06:15:00Z')).toEqual([]);
+      expect(generateSchedule({ ...emptySnapshot(), sessions: [autumn] }, '2026-11-01T05:15:00Z').shortfalls).toEqual([{ sessionId: 'fall-session', required: 1, assigned: 0, missing: 1 }]);
+      expect(generateSchedule({ ...emptySnapshot(), sessions: [autumn] }, '2026-11-01T06:15:00Z').shortfalls).toEqual([]);
     }
   });
   it('filters session starts by their own time zone across daylight-saving boundaries', () => {

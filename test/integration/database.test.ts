@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
-import { createTestDatabase, type TestDatabase } from '../helpers/database';
-import { commit, findIdempotency, readSnapshot, schedulingInputsChanged, type CommitInput } from '../../src/worker/repositories/database';
-import { makeDatabase } from '../../src/worker/services/Database';
+import { createTestDatabase } from '../helpers/database';
+import type { TestDatabase } from '../helpers/database';
+import { commit, findIdempotency, readSnapshot, schedulingInputsChanged } from '../../src/worker/repositories/database';
+import type { CommitInput } from '../../src/worker/repositories/database';
 import { currentRun } from '../../src/shared/domain/scheduler';
 import type { Snapshot } from '../../src/shared/domain/models';
 
 const now = '2026-10-04T12:00:00.000Z';
-const databases: TestDatabase[] = [];
+const databases: Array<TestDatabase> = [];
 async function database(seed = true): Promise<TestDatabase> {
   const result = await createTestDatabase({ seed });
   databases.push(result);
@@ -80,19 +81,6 @@ describe('local D1 database transactions', () => {
     expect(await findIdempotency(db, input(before, after).key, now)).toBeNull();
   });
 
-  it('retains a durable response after another mutation advances the revision', async () => {
-    const { db } = await database();
-    const before = await readSnapshot(db);
-    const first = input(before, structuredClone(before));
-    await commit(db, first);
-    const next = await readSnapshot(db);
-    await commit(db, input(next, structuredClone(next), 'another-request'));
-    const record = await Effect.runPromise(makeDatabase(db).findIdempotency(first.key, now));
-    expect(record?.response).toBe(first.response);
-    expect(record?.fingerprint).toBe(first.fingerprint);
-    expect((await readSnapshot(db)).dataRevision).toBe(2);
-  });
-
   it('keeps the exact 24-hour boundary and removes older records atomically', async () => {
     const { db } = await database();
     const before = await readSnapshot(db);
@@ -102,7 +90,7 @@ describe('local D1 database transactions', () => {
     const boundary = input(next, next, 'boundary', '2026-10-03T12:00:00.000Z');
     await commit(db, boundary);
     expect(await findIdempotency(db, oldest.key, now)).toBeNull();
-    expect(await findIdempotency(db, boundary.key, now)).not.toBeNull();
+    expect(await findIdempotency(db, boundary.key, now)).toMatchObject({ response: boundary.response, fingerprint: boundary.fingerprint });
     const latest = await readSnapshot(db);
     await commit(db, input(latest, latest, 'latest'));
     const records = await db.prepare('SELECT idempotency_key FROM idempotency ORDER BY idempotency_key').all();

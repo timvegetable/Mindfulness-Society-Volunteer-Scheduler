@@ -5,16 +5,16 @@ const textEncoder = new TextEncoder();
 const tokenLength = 32;
 
 function decodeBase64Url(value: string): Uint8Array {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Invalid calendar credential encoding.');
-  const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4);
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) {throw new Error('Invalid calendar credential encoding.');}
+  const padded = value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - value.length % 4) % 4);
   const binary = atob(padded);
   return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 function decodeKey(value: string | undefined): Uint8Array {
-  if (!value) throw new Error('Calendar links are not configured.');
+  if (!value) {throw new Error('Calendar links are not configured.');}
   const bytes = decodeBase64Url(value);
-  if (bytes.length !== tokenLength || encodeBase64Url(bytes) !== value) throw new Error('Calendar links are not configured.');
+  if (bytes.length !== tokenLength || encodeBase64Url(bytes) !== value) {throw new Error('Calendar links are not configured.');}
   return bytes;
 }
 

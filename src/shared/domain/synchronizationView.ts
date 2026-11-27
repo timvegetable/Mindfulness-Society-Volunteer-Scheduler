@@ -1,8 +1,9 @@
-import { emptySyncStatus, type ImportRun, type Snapshot, type Volunteer } from './models';
+import { emptySyncStatus } from './models';
+import type { ImportRun, Snapshot, Volunteer } from './models';
 
 export function syncStatus(state: Pick<Snapshot, 'synchronizations'>) {
   const row = state.synchronizations[0];
-  if (!row) return emptySyncStatus();
+  if (!row) {return emptySyncStatus();}
   const { id: _id, generation: _generation, checkId: _checkId, participants: _participants, pending: _pending, ...status } = row;
   return status;
 }

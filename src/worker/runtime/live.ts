@@ -1,4 +1,5 @@
-import { scheduleReadMode, type ScheduleReadBindings } from '../scheduleRead/configuration';
+import { scheduleReadMode } from '../scheduleRead/configuration';
+import type { ScheduleReadBindings } from '../scheduleRead/configuration';
 import { Context, Effect } from 'effect';
 import { applicationTimeZone } from '../../shared/domain/models';
 import { instantMilliseconds } from '../../shared/domain/availability';
@@ -9,7 +10,8 @@ import { IdGenerator } from '../services/IdGenerator';
 import { EmailService, makeResendEmail } from '../services/EmailService';
 import { makeGmailEmail } from '../services/GmailService';
 import { WhenIsGoodClient, makeWhenIsGoodClient, fetchWhenIsGoodResults } from '../services/WhenIsGoodClient';
-import { whenIsGoodSource, type AppConfig } from '../config';
+import { whenIsGoodSource } from '../config';
+import type { AppConfig } from '../config';
 import { makeSynchronizationJobs, SynchronizationJobs } from '../synchronizationJobs';
 import type { SyncQueue } from '../repositories/synchronizationJobs';
 

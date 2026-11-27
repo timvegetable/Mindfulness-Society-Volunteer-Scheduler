@@ -1,14 +1,14 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Clock, fixedClock } from '../../src/worker/services/Clock';
-import { IdGenerator, sequentialIds } from '../../src/worker/services/IdGenerator';
 import { makeResendEmail } from '../../src/worker/services/EmailService';
 import { makeGmailEmail } from '../../src/worker/services/GmailService';
 import { makeWhenIsGoodClient, MAX_IMPORT_BYTES } from '../../src/worker/services/WhenIsGoodClient';
 import { readBoundedText } from '../../src/worker/services/http';
+
+const decodeBase64 = (value: string) => new TextDecoder().decode(Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0)));
 describe('external adapters with local fetch fakes', () => {
   it('refreshes Gmail authorization and sends a Unicode notification as base64url MIME', async () => {
-    const requests: { url: string; init?: RequestInit }[] = [];
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
     const service = makeGmailEmail({ clientId: 'client', clientSecret: 'secret', refreshToken: 'refresh', from: 'sender@gmail.com',
       fetch: async (input, init) => { requests.push({ url: String(input), init });
         return Response.json(requests.length === 1 ? { access_token: 'access' } : { id: 'sent' }); } });
@@ -18,11 +18,11 @@ describe('external adapters with local fetch fakes', () => {
     expect(String(requests[0]?.init?.body)).toContain('grant_type=refresh_token');
     expect(requests[1]?.url).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
     expect(requests[1]?.init?.headers).toMatchObject({ Authorization: 'Bearer access' });
-    const mime = Buffer.from(JSON.parse(String(requests[1]?.init?.body)).raw, 'base64url').toString('utf8');
+    const mime = decodeBase64((JSON.parse(String(requests[1]?.init?.body)) as { raw: string }).raw);
     expect(mime).toContain('From: sender@gmail.com\r\nTo: admin@example.test\r\n');
     const encodedSubject = mime.match(/Subject: =\?UTF-8\?B\?(.+)\?=/)?.[1] ?? '';
-    expect(Buffer.from(encodedSubject, 'base64').toString('utf8')).toBe(message.subject);
-    expect(Buffer.from(mime.split('\r\n\r\n')[1] ?? '', 'base64').toString('utf8')).toBe(message.text);
+    expect(decodeBase64(encodedSubject)).toBe(message.subject);
+    expect(decodeBase64(mime.split('\r\n\r\n')[1] ?? '')).toBe(message.text);
   });
   it('reports Gmail authorization and delivery failures without sending after a rejected refresh', async () => {
     for (const failRefresh of [true, false]) {
@@ -43,7 +43,7 @@ describe('external adapters with local fetch fakes', () => {
     }
   });
   it('sends a configured notification and reports provider failure', async () => {
-    const requests: { url: string; init?: RequestInit }[] = [];
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
     const service = makeResendEmail({ apiKey: 'fake-key', from: 'test@example.test', fetch: async (input, init) => { requests.push({ url: String(input), init }); return new Response('{}'); } });
     const message = { to: ['admin@example.test'], subject: 'Availability changed', text: 'Test notification' };
     await Effect.runPromise(service.send(message));
@@ -88,13 +88,5 @@ describe('external adapters with local fetch fakes', () => {
     });
     await expect(readBoundedText(new Response(oversized), 2)).rejects.toThrow('size limit');
     expect(cancelled).toBe(true);
-  });
-  it('provides deterministic clock and ID services without global mocks', async () => {
-    const program = Effect.gen(function*() {
-      const clock = yield* Clock;
-      const ids = yield* IdGenerator;
-      return { date: (yield* clock.now).toISOString(), ids: [yield* ids.next, yield* ids.next] };
-    }).pipe(Effect.provide(fixedClock('2026-10-04T12:00:00Z')), Effect.provide(sequentialIds('fixture')));
-    expect(await Effect.runPromise(program)).toEqual({ date: '2026-10-04T12:00:00.000Z', ids: ['fixture-1', 'fixture-2'] });
   });
 });

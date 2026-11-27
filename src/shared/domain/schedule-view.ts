@@ -3,10 +3,10 @@ import { sessionsStartingAfter } from './availability';
 
 export interface ScheduleRows {
   run: SchedulingRun | null;
-  assignments: Assignment[];
-  backups: Backup[];
-  shortfalls: Shortfall[];
-  sessions: Session[];
+  assignments: Array<Assignment>;
+  backups: Array<Backup>;
+  shortfalls: Array<Shortfall>;
+  sessions: Array<Session>;
 }
 
 /** Project saved schedule records onto the sessions visible at the read instant. */
@@ -24,5 +24,5 @@ export function futureScheduleRows<View extends ScheduleRows>(view: View, now: n
     backupIds: view.run.backupIds.filter(id => backupIds.has(id)),
     shortfalls: view.run.shortfalls.filter(shortfall => sessionIds.has(shortfall.sessionId)),
   };
-  return { ...view, run, assignments, backups, shortfalls, sessions } as View;
+  return { ...view, run, assignments, backups, shortfalls, sessions };
 }

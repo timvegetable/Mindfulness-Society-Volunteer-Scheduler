@@ -10,9 +10,9 @@ export function eligibleVolunteer(volunteer: Volunteer): boolean {
 const weekdays = new Map<string, Weekday>();
 export function weekdayOf(date: string): Weekday {
   const cached = weekdays.get(date);
-  if (cached) return cached;
+  if (cached) {return cached;}
   const weekday = Temporal.PlainDate.from(date).dayOfWeek as Weekday;
-  if (weekdays.size >= 256) weekdays.delete(weekdays.keys().next().value!);
+  if (weekdays.size >= 256) {weekdays.delete(weekdays.keys().next().value!);}
   weekdays.set(date, weekday);
   return weekday;
 }
@@ -22,9 +22,9 @@ const instants = new Map<string, { instant: Temporal.Instant; milliseconds: numb
 function localInstant(date: string, time: string, timeZone: string) {
   const key = `${date}\0${time}\0${timeZone}`;
   const cached = instants.get(key);
-  if (cached) return cached;
+  if (cached) {return cached;}
   const instant = Temporal.PlainDate.from(date).toZonedDateTime({ timeZone, plainTime: Temporal.PlainTime.from(time) }).toInstant();
-  if (instants.size >= 256) instants.delete(instants.keys().next().value!);
+  if (instants.size >= 256) {instants.delete(instants.keys().next().value!);}
   const result = { instant, milliseconds: instant.epochMilliseconds };
   instants.set(key, result);
   return result;
@@ -39,31 +39,31 @@ export function instantMilliseconds(date: string, time: string, timeZone: string
 /** New York is always less than a day from UTC. Only nearby dates need an
  * exact conversion; keep Temporal's gap/repeated-hour semantics at that boundary.
  */
-export function futureStartCheck(now: number): (date: string, time: string, timeZone: string) => boolean {
-  const previousDay = new Date(now - 86400000).toISOString().slice(0, 10);
-  const nextDay = new Date(now + 86400000).toISOString().slice(0, 10);
+function futureStartCheck(now: number): (date: string, time: string, timeZone: string) => boolean {
+  const previousDay = new Date(now - 86_400_000).toISOString().slice(0, 10);
+  const nextDay = new Date(now + 86_400_000).toISOString().slice(0, 10);
   return (date, time, timeZone) => {
     if (timeZone === applicationTimeZone && isISODate(date) && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      if (date < previousDay) return false;
-      if (date > nextDay) return true;
+      if (date < previousDay) {return false;}
+      if (date > nextDay) {return true;}
     }
     return instantMilliseconds(date, time, timeZone) > now;
   };
 }
 
 /** Keep schedule reads aligned with generation by comparing each local start in its own zone. */
-export function sessionsStartingAfter(sessions: readonly Session[], now: number): Session[] {
+export function sessionsStartingAfter(sessions: ReadonlyArray<Session>, now: number): Array<Session> {
   const startsLater = futureStartCheck(now);
   return sessions.filter(session => startsLater(session.date, session.start, session.timeZone));
 }
 
-export function overlayExceptions(recurring: readonly Interval[], exceptions: readonly Pick<AvailabilityException, 'kind' | 'start' | 'end'>[]): Interval[] {
-  if (!exceptions.length) return normalizeIntervals(recurring);
+function overlayExceptions(recurring: ReadonlyArray<Interval>, exceptions: ReadonlyArray<Pick<AvailabilityException, 'kind' | 'start' | 'end'>>): Array<Interval> {
+  if (!exceptions.length) {return normalizeIntervals(recurring);}
   // Unavailability wins when dated exceptions conflict, independently of storage order.
   const added = normalizeIntervals([...recurring, ...exceptions.filter((exception) => exception.kind === 'available')]);
   return subtractIntervals(added, exceptions.filter((exception) => exception.kind === 'unavailable'));
 }
-export function availabilityOnDate(snapshot: Pick<Snapshot, 'recurringAvailability' | 'availabilityExceptions'>, volunteerId: string, date: string, timeZone: string): Interval[] {
+export function availabilityOnDate(snapshot: Pick<Snapshot, 'recurringAvailability' | 'availabilityExceptions'>, volunteerId: string, date: string, timeZone: string): Array<Interval> {
   const weekday = weekdayOf(date);
   return overlayExceptions(
     snapshot.recurringAvailability.filter((interval) => interval.volunteerId === volunteerId && interval.weekday === weekday && interval.timeZone === timeZone),
@@ -77,7 +77,7 @@ export function availableForSession(snapshot: Pick<Snapshot, 'recurringAvailabil
 /** Reuse dated availability while calculating against a fixed snapshot. */
 export function availabilityForSessions(snapshot: Pick<Snapshot, 'recurringAvailability' | 'availabilityExceptions'>) {
   const volunteers = new Map<string, typeof snapshot>();
-  const dates = new Map<string, Interval[]>();
+  const dates = new Map<string, Array<Interval>>();
   const validated = new Set<Session>();
   return (volunteerId: string, session: Session): boolean => {
     let own = volunteers.get(volunteerId);

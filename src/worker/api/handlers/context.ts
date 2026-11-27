@@ -8,7 +8,7 @@ import { futureScheduleRows } from '../../../shared/domain/schedule-view';
 export { currentAssignments, currentBackups, currentRun } from '../../../shared/domain/scheduler';
 
 /** `volunteerChanges` collects history entries a handler appends; the commit saves them with the mutation. */
-export interface HandlerContext { state: Snapshot; user: User; config: AppConfig; now: Date; volunteerChanges: VolunteerChange[] }
+export interface HandlerContext { state: Snapshot; user: User; config: AppConfig; now: Date; volunteerChanges: Array<VolunteerChange> }
 export const fail = (code: ConstructorParameters<typeof AppError>[0], message: string) => Effect.fail(new AppError(code, message));
 export function attempt<A>(fn: () => A) {
   return Effect.try({ try: fn, catch: () => new AppError('INVALID_REQUEST', 'Invalid date, time, or interval.') });

@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 const port = Number(process.env.BROWSER_TEST_PORT ?? '5175');
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('BROWSER_TEST_PORT must be an integer from 1 to 65535.');
+if (!Number.isInteger(port) || port < 1 || port > 65_535) {throw new Error('BROWSER_TEST_PORT must be an integer from 1 to 65535.');}
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -26,7 +26,7 @@ export default defineConfig({
     env: { BROWSER_TEST_PORT: String(port) },
     url: `${baseURL}/__browser-check`,
     reuseExistingServer: false,
-    gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
     timeout: 60_000,
   },
 });

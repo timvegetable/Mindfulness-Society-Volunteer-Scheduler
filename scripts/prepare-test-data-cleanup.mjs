@@ -14,7 +14,7 @@ function parseOptions(args) {
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
     if (!['--backup', '--targets', '--out', '--config', '--seed', '--seed-out', '--seed-before-out', '--seed-cleaned-out'].includes(key)
-      || !value || Object.hasOwn(options, key)) throw new Error('Invalid cleanup preparation arguments.');
+      || !value || Object.hasOwn(options, key)) {throw new Error('Invalid cleanup preparation arguments.');}
     options[key] = value;
   }
   if (!options['--backup'] || !options['--targets'] || !options['--out'] || !options['--config']
@@ -34,15 +34,15 @@ function placeholderCount(sql) {
     if (sql[index] === "'") {
       if (quoted && sql[index + 1] === "'") { index++; continue; }
       quoted = !quoted;
-    } else if (sql[index] === '?' && !quoted) count++;
+    } else if (sql[index] === '?' && !quoted) {count++;}
   }
   return count;
 }
 
 function sqlLiteral(value) {
-  if (value === null) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'string' && !value.includes('\0')) return `'${value.replaceAll("'", "''")}'`;
+  if (value === null) {return 'NULL';}
+  if (typeof value === 'number' && Number.isFinite(value)) {return String(value);}
+  if (typeof value === 'string' && !value.includes('\0')) {return `'${value.replaceAll("'", "''")}'`;}
   throw new Error('The prepared cleanup batch contains a value that cannot be represented in the private seed candidate.');
 }
 
@@ -56,11 +56,11 @@ function renderBatchAsSql(batch) {
         if (quoted && sql[index + 1] === "'") { rendered += sql[++index]; continue; }
         quoted = !quoted;
       } else if (char === '?' && !quoted) {
-        if (parameter >= params.length) throw new Error('The prepared cleanup batch has a missing SQL parameter.');
+        if (parameter >= params.length) {throw new Error('The prepared cleanup batch has a missing SQL parameter.');}
         rendered += sqlLiteral(params[parameter++]);
-      } else rendered += char;
+      } else {rendered += char;}
     }
-    if (quoted || parameter !== params.length) throw new Error('The prepared cleanup batch has an invalid SQL parameter layout.');
+    if (quoted || parameter !== params.length) {throw new Error('The prepared cleanup batch has an invalid SQL parameter layout.');}
     return `${rendered};\n`;
   }).join('');
 }
@@ -68,7 +68,7 @@ function renderBatchAsSql(batch) {
 async function writePrivateFile(path, bytes) {
   const directory = dirname(resolve(path));
   const metadata = await stat(directory);
-  if (!metadata.isDirectory() || (metadata.mode & 0o077) !== 0) throw new Error('Private seed outputs must be inside an owner-only directory.');
+  if (!metadata.isDirectory() || (metadata.mode & 0o077) !== 0) {throw new Error('Private seed outputs must be inside an owner-only directory.');}
   const handle = await open(path, 'wx', 0o600);
   try { await handle.writeFile(bytes); } finally { await handle.close(); }
 }
@@ -76,7 +76,7 @@ async function writePrivateFile(path, bytes) {
 function readTargets(raw) {
   let responses;
   try { responses = JSON.parse(raw); } catch { throw new Error('The private target file is not valid JSON.'); }
-  if (!Array.isArray(responses) || responses.length !== 6) throw new Error('The private target file does not contain the six reviewed reads.');
+  if (!Array.isArray(responses) || responses.length !== 6) {throw new Error('The private target file does not contain the six reviewed reads.');}
   for (const response of responses) {
     if (!response || response.success !== true || !Array.isArray(response.results)
       || response.meta?.changed_db !== false || response.meta?.rows_written !== 0) {
@@ -127,18 +127,18 @@ function dbFromSql(sql) {
 
 function metaRevision(db, key) {
   const row = db.prepare('SELECT value FROM meta WHERE key=?').get(key);
-  if (!row || !/^\d+$/.test(String(row.value))) throw new Error(`Required stored revision ${key} is missing or invalid.`);
+  if (!row || !/^\d+$/.test(String(row.value))) {throw new Error(`Required stored revision ${key} is missing or invalid.`);}
   const value = Number(row.value);
-  if (!Number.isSafeInteger(value)) throw new Error('A stored revision is outside the supported range.');
+  if (!Number.isSafeInteger(value)) {throw new Error('A stored revision is outside the supported range.');}
   return value;
 }
 
 function validateBase(db, targets, revisionsMustMatch) {
   const integrity = db.prepare('PRAGMA integrity_check').get()?.integrity_check;
-  if (integrity !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('The offline source database failed integrity checks.');
+  if (integrity !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) {throw new Error('The offline source database failed integrity checks.');}
   const requiredTriggers = db.prepare(`SELECT COUNT(*) AS count FROM sqlite_master
     WHERE type='trigger' AND name IN ('schedule_read_sessions_update','schedule_read_volunteers_delete')`).get()?.count;
-  if (requiredTriggers !== 2) throw new Error('Prepared schedule invalidation triggers are missing.');
+  if (requiredTriggers !== 2) {throw new Error('Prepared schedule invalidation triggers are missing.');}
   const revisions = { dataRevision: metaRevision(db, 'dataRevision'),
     schedulingInputRevision: metaRevision(db, 'schedulingInputRevision'),
     scheduleViewRevision: metaRevision(db, 'scheduleViewRevision') };
@@ -157,7 +157,7 @@ function validateBase(db, targets, revisionsMustMatch) {
     throw new Error('The backup linked session differs from the reviewed target.');
   }
   const volunteer = db.prepare('SELECT lifecycle_status FROM volunteers WHERE id=?').get(targets.volunteerId);
-  if (!volunteer || volunteer.lifecycle_status !== 'newly-joined') throw new Error('The backup volunteer differs from the reviewed target.');
+  if (!volunteer || volunteer.lifecycle_status !== 'newly-joined') {throw new Error('The backup volunteer differs from the reviewed target.');}
   const user = db.prepare('SELECT active,volunteer_id FROM users WHERE id=?').get(targets.userId);
   if (!user || user.active !== 1 || user.volunteer_id !== targets.volunteerId
     || db.prepare('SELECT COUNT(*) AS count FROM users WHERE volunteer_id=?').get(targets.volunteerId)?.count !== 1) {
@@ -267,19 +267,19 @@ function assertPostState(db, targets, revisions) {
   const parts = db.prepare('SELECT part,body FROM schedule_read_parts ORDER BY part').all();
   if (!manifest || manifest.source_version !== revisions.scheduleViewRevision + 2
     || manifest.part_count !== parts.length || !parts.length
-    || parts.some((row, index) => row.part !== index)) throw new Error('The prepared schedule was not refreshed consistently.');
+    || parts.some((row, index) => row.part !== index)) {throw new Error('The prepared schedule was not refreshed consistently.');}
   const core = parts.map(row => row.body).join('');
   let view;
   try { view = JSON.parse(core); } catch { throw new Error('The prepared schedule is not valid JSON.'); }
   if (!view.sessions?.some(row => row.id === targets.session.id && row.status === 'cancelled')
-    || view.volunteers?.some(row => row.id === targets.volunteerId)) throw new Error('The prepared schedule does not reflect the cleanup.');
+    || view.volunteers?.some(row => row.id === targets.volunteerId)) {throw new Error('The prepared schedule does not reflect the cleanup.');}
 }
 
 function executeBatch(db, batch) {
   db.exec('BEGIN');
   try {
     for (const item of batch) {
-      if (!Array.isArray(item.params) || item.params.some(value => !sqlSafe(value))) throw new Error('Invalid generated SQL parameters.');
+      if (!Array.isArray(item.params) || item.params.some(value => !sqlSafe(value))) {throw new Error('Invalid generated SQL parameters.');}
       db.prepare(item.sql).run(...item.params);
     }
     db.exec('COMMIT');
@@ -292,7 +292,7 @@ function executeBatch(db, batch) {
 function readOnlyAdapter(db) {
   return {
     prepare(sql) {
-      if (!/^\s*(SELECT|WITH)\b/i.test(sql)) throw new Error('Schedule preparation attempted a write.');
+      if (!/^\s*(SELECT|WITH)\b/i.test(sql)) {throw new Error('Schedule preparation attempted a write.');}
       return { sql, params: [], bind(...params) { return { sql, params }; } };
     },
     async batch(statements) {
@@ -333,14 +333,14 @@ async function preparePlan(sourceSql, targets, prepareScheduleBackfill, { revisi
         revisions.scheduleViewRevision + 2] },
       { sql: "DELETE FROM meta WHERE key='cleanupFence'", params: [] }];
     if (batch.some(item => !Array.isArray(item.params) || item.params.length !== placeholderCount(item.sql)
-      || item.params.some(value => !sqlSafe(value)))) throw new Error('The generated batch contains invalid parameters.');
+      || item.params.some(value => !sqlSafe(value)))) {throw new Error('The generated batch contains invalid parameters.');}
 
     const verification = dbFromSql(sourceSql);
     try {
       executeBatch(verification, batch);
       assertPostState(verification, targets, revisions);
       if (verification.prepare('PRAGMA foreign_key_check').all().length
-        || verification.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok') throw new Error('The offline result failed database integrity checks.');
+        || verification.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok') {throw new Error('The offline result failed database integrity checks.');}
     } finally { verification.close(); }
     const request = JSON.stringify({ batch });
     const manifest = { format: 1, kind: type, databaseId, sourceSha256: digest(sourceSql),
@@ -363,7 +363,7 @@ async function writePlan(prefix, request, manifest) {
   const paths = [`${prefix}.request.json`, `${prefix}.manifest.json`];
   const directory = dirname(resolve(prefix));
   const metadata = await stat(directory);
-  if (!metadata.isDirectory() || (metadata.mode & 0o077) !== 0) throw new Error('Plan output must be inside an owner-only directory.');
+  if (!metadata.isDirectory() || (metadata.mode & 0o077) !== 0) {throw new Error('Plan output must be inside an owner-only directory.');}
   const handles = [], created = [];
   try {
     for (const path of paths) {
@@ -403,7 +403,7 @@ async function runCleanupPreparation(args) {
   if (options['--seed']) {
     seedBytes = await readFile(resolve(options['--seed']));
     const seedSql = seedBytes.toString('utf8');
-    if (!Buffer.from(seedSql, 'utf8').equals(seedBytes)) throw new Error('The private seed is not valid UTF-8 SQL text.');
+    if (!Buffer.from(seedSql, 'utf8').equals(seedBytes)) {throw new Error('The private seed is not valid UTF-8 SQL text.');}
     const schema = await readFile(join(root, 'schema.sql'), 'utf8');
     seedPlan = await preparePlan(`${schema}\n${seedSql}`, targets, prepareScheduleBackfill,
       { revisionsMustMatch: false, type: 'private-seed-cleanup' });
@@ -427,15 +427,17 @@ async function runCleanupPreparation(args) {
     }
     seedSummary = { statements: seedPlan.manifest.statements, sourceDataRevision: seedPlan.manifest.sourceDataRevision,
       sourceSchedulingInputRevision: seedPlan.manifest.sourceSchedulingInputRevision,
-      sourceScheduleViewRevision: seedPlan.manifest.sourceScheduleViewRevision, requestSha256: seedPlan.manifest.requestSha256,
-      ...(seedPlan.manifest.seedSourceSha256 ? { sourceSeedSha256: seedPlan.manifest.seedSourceSha256,
-        candidateSeedSha256: seedPlan.manifest.seedCandidateSha256 } : {}) };
+      sourceScheduleViewRevision: seedPlan.manifest.sourceScheduleViewRevision, requestSha256: seedPlan.manifest.requestSha256 };
+    if (seedPlan.manifest.seedSourceSha256) {
+      seedSummary.sourceSeedSha256 = seedPlan.manifest.seedSourceSha256;
+      seedSummary.candidateSeedSha256 = seedPlan.manifest.seedCandidateSha256;
+    }
   }
   await writePlan(resolve(options['--out']), production.request, production.manifest);
-  if (seedPlan) await writePlan(resolve(options['--seed-out']), seedPlan.request, seedPlan.manifest);
-  if (seedBytes && options['--seed-before-out']) await writePrivateFile(resolve(options['--seed-before-out']), seedBytes);
-  if (seedCandidate && options['--seed-cleaned-out']) await writePrivateFile(resolve(options['--seed-cleaned-out']), seedCandidate);
-  return { prepared: true, offlineVerified: true, productionContacted: false, sourceModified: false,
+  if (seedPlan) {await writePlan(resolve(options['--seed-out']), seedPlan.request, seedPlan.manifest);}
+  if (seedBytes && options['--seed-before-out']) {await writePrivateFile(resolve(options['--seed-before-out']), seedBytes);}
+  if (seedCandidate && options['--seed-cleaned-out']) {await writePrivateFile(resolve(options['--seed-cleaned-out']), seedCandidate);}
+  const summary = { prepared: true, offlineVerified: true, productionContacted: false, sourceModified: false,
     statements: production.manifest.statements, requestSha256: production.manifest.requestSha256,
     sourceDataRevision: production.manifest.sourceDataRevision,
     sourceSchedulingInputRevision: production.manifest.sourceSchedulingInputRevision,
@@ -443,11 +445,13 @@ async function runCleanupPreparation(args) {
     targetDataRevision: production.manifest.targetDataRevision,
     targetSchedulingInputRevision: production.manifest.targetSchedulingInputRevision,
     targetScheduleViewRevision: production.manifest.targetScheduleViewRevision,
-    operations: production.manifest.operations, ...(seedSummary ? { seedPlan: seedSummary } : {}) };
+    operations: production.manifest.operations };
+  if (seedSummary) {summary.seedPlan = seedSummary;}
+  return summary;
   } finally { await rm(temp, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   try {
     const result = await runCleanupPreparation(process.argv.slice(2));
     process.stdout.write(`${JSON.stringify(result)}\n`);

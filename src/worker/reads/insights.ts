@@ -1,6 +1,7 @@
 import { AppError } from '../../shared/api/errors';
 import type { RequestEnvelope } from '../../shared/api/schemas';
-import { computeInsights, type InsightOptions } from '../../shared/domain/insights';
+import { computeInsights } from '../../shared/domain/insights';
+import type { InsightOptions } from '../../shared/domain/insights';
 import { authorizedAccount } from '../api/authorization';
 import { decodePayload, decodeResult } from '../api/validation';
 import { readInsightsData } from '../repositories/insightsRead';

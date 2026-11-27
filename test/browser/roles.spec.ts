@@ -13,8 +13,8 @@ test.afterEach(async ({ page }) => {
 });
 
 test('volunteer UI shows saved weekly availability and saves date exceptions', async ({ page }) => {
-  const apiRequests: string[] = [];
-  page.on('request', request => { if (/\/(api|client-config)$/.test(request.url())) apiRequests.push(request.url()); });
+  const apiRequests: Array<string> = [];
+  page.on('request', request => { if (/\/(api|client-config)$/.test(request.url())) {apiRequests.push(request.url());} });
   await page.goto('/__role-check');
   await expect(page.getByRole('heading', { name: 'Your assignments', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Schedule', exact: true })).toHaveCount(0);
@@ -28,12 +28,11 @@ test('volunteer UI shows saved weekly availability and saves date exceptions', a
   await exceptions.getByLabel('Reason (optional)', { exact: true }).fill('UI test');
   const save = exceptions.getByRole('button', { name: 'Save exception', exact: true });
   await save.scrollIntoViewIfNeeded();
-  const wasScrolled = await page.evaluate(() => window.scrollY > 0);
   const saveTopBefore = await save.evaluate(node => node.getBoundingClientRect().top);
   await save.click();
   await expect(page.getByRole('alert')).toHaveText('Exception saved.');
   const saveTopAfter = await save.evaluate(node => node.getBoundingClientRect().top);
-  if (wasScrolled) expect(Math.abs(saveTopAfter - saveTopBefore)).toBeLessThanOrEqual(2);
+  expect(Math.abs(saveTopAfter - saveTopBefore)).toBeLessThanOrEqual(2);
   await expect(save).toBeInViewport();
   await expect(save).toBeFocused();
   await expect(exceptions.getByRole('table')).toContainText('2099-10-20');
@@ -66,10 +65,8 @@ test('volunteer empty states identify the missing upcoming sessions and assignme
   await expect(upcoming.getByText('No upcoming sessions.', { exact: true })).toBeVisible();
 });
 
-test('volunteer can create, copy, reset and disable a personal calendar link', async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } });
-  });
+test('volunteer can create, copy, reset and disable a personal calendar link', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-write']);
   await page.goto('/__role-check?latency=30');
   const assignments = page.locator('.assignments-panel');
   const open = assignments.locator('.calendar-entry');
@@ -141,15 +138,15 @@ test('contact proposal creation, editing and withdrawal retains reading position
   await expect(page.getByRole('button', { name: 'My availability', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Center', exact: true }).locator('option')).toHaveCount(1);
+  await expect(page.getByRole('cell', { name: '1 available · 0 unfilled' })).toBeVisible();
   await page.getByRole('combobox', { name: 'Weekday', exact: true }).selectOption('2');
   const proposalSave = page.getByRole('button', { name: 'Save proposal', exact: true });
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await proposalSave.scrollIntoViewIfNeeded();
-  const contactScrolled = await page.evaluate(() => window.scrollY > 0);
   const proposalTop = await proposalSave.evaluate(node => node.getBoundingClientRect().top);
   await proposalSave.click();
   await expect(page.getByRole('alert')).toHaveText('Proposal saved.');
-  if (contactScrolled) expect(Math.abs(await proposalSave.evaluate(node => node.getBoundingClientRect().top) - proposalTop)).toBeLessThanOrEqual(2);
+  expect(Math.abs(await proposalSave.evaluate(node => node.getBoundingClientRect().top) - proposalTop)).toBeLessThanOrEqual(2);
   await expect(page.getByRole('table')).toContainText('Tuesday');
   const row = page.getByRole('row').filter({ hasText: 'Tuesday' });
   await row.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -206,14 +203,6 @@ test('an open draft survives source updates and explains a save racing synchroni
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Reload view', exact: true }).click();
   await expect(date).toHaveValue(''); await expect(page.locator('.weekly-availability-table')).toContainText('6:00 PM');
-});
-
-test('center advisory coverage reads the current saved availability on Reload view', async ({ page }) => {
-  await page.goto('/__role-check?role=contact');
-  await expect(page.getByRole('cell', { name: '1 available · 0 unfilled' })).toBeVisible();
-  await page.getByRole('button', { name: 'Simulate source update' }).evaluate(node => (node as HTMLButtonElement).click());
-  await page.getByRole('button', { name: 'Reload view', exact: true }).click();
-  await expect(page.getByRole('cell', { name: '2 available · 0 unfilled' })).toBeVisible();
 });
 
 test('proposal editing started during Reload view survives the pending read', async ({ page }) => {

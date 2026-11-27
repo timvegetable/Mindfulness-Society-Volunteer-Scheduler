@@ -10,10 +10,9 @@ const center = { id: 'synthetic-center', name: 'Synthetic Center', active: true 
 const sessionCenter = { id: center.id, name: center.name };
 const query = new URLSearchParams(location.search);
 const elapsedComparison = query.has('elapsed-comparison');
-const futureCutoff = query.has('future-cutoff') || query.has('future-weekly') || query.has('future-empty') || elapsedComparison;
-const futureWeekly = query.has('future-weekly');
 const futureEmpty = query.has('future-empty');
-const weeklySchedule = query.has('weekly-schedule') || futureWeekly;
+const futureCutoff = futureEmpty || elapsedComparison;
+const weeklySchedule = query.has('weekly-schedule');
 const rotatingWeeklySchedule = query.has('rotating-weekly');
 const volunteers = Array.from({ length: 40 }, (_, i) => ({
   id: `synthetic-v${i}`, name: `Synthetic Volunteer ${String(i + 1).padStart(2, '0')}`,
@@ -21,18 +20,7 @@ const volunteers = Array.from({ length: 40 }, (_, i) => ({
   interviewStatus: 'complete' as const, readinessRank: i,
 }));
 const allSessions = futureCutoff
-  ? futureWeekly
-    ? [
-      ...['2026-10-02', '2026-10-09', '2026-10-16', '2026-10-23', '2026-10-30'].map((date, i) => ({
-        id: `synthetic-weekly-${i}`, kind: 'center' as const, centerId: center.id, title: `Synthetic weekly ${i + 1}`, date,
-        start: '09:00', end: '10:00', timeZone: 'America/New_York', requiredStaffCount: 2, status: 'locked' as const,
-      })),
-      ...volunteers.slice(3).map((_, i) => ({
-        id: `synthetic-supplement-${i}`, kind: 'center' as const, centerId: center.id, title: `Synthetic session ${i + 6}`, date: '2026-11-03',
-        start: '09:00', end: '10:00', timeZone: 'America/New_York', requiredStaffCount: 2, status: 'locked' as const,
-      })),
-    ]
-    : futureEmpty
+  ? futureEmpty
       ? [
         { id: 'synthetic-past', kind: 'center' as const, centerId: center.id, title: 'Past session', date: '2026-10-04', start: '07:59', end: '08:30', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' as const },
         { id: 'synthetic-boundary', kind: 'center' as const, centerId: center.id, title: 'Boundary session', date: '2026-10-04', start: '08:00', end: '08:30', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' as const },
@@ -113,7 +101,7 @@ const candidates: ResultOf<'center.candidate.read'> = {
     coverage: { volunteers: volunteers.slice(0, 2), requestedCount: 2, shortfall: 0 },
   })),
 };
-const syncRoster: { id: string; name: string; email: string }[] = new URLSearchParams(location.search).has('shuffled-roster')
+const syncRoster: Array<{ id: string; name: string; email: string }> = new URLSearchParams(location.search).has('shuffled-roster')
   ? [
     { id: 'synthetic-v2', name: 'Zoe Example', email: 'zoe@example.test' },
     { id: 'synthetic-v3', name: 'ALex Example', email: 'z@example.test' },
@@ -140,9 +128,9 @@ if (new URLSearchParams(location.search).has('collision')) {
   ] };
 }
 
-const changes: ResultOf<'admin.volunteer.read'>['changes'][number][] = [];
+const changes: Array<ResultOf<'admin.volunteer.read'>['changes'][number]> = [];
 const record = (volunteer: { id: string; name: string }, kind: (typeof changes)[number]['kind'], changedFields: (typeof changes)[number]['changedFields']) => {
-  if (changedFields.length) changes.push({ id: `synthetic-change-${String(changes.length).padStart(3, '0')}`, occurredAt: new Date(Date.UTC(2026, 9, 4, 12, 0, changes.length)).toISOString(), actorId: 'synthetic-admin', actorEmail: 'admin@example.test', volunteerId: volunteer.id, volunteerName: volunteer.name, kind, changedFields });
+  if (changedFields.length) {changes.push({ id: `synthetic-change-${String(changes.length).padStart(3, '0')}`, occurredAt: new Date(Date.UTC(2026, 9, 4, 12, 0, changes.length)).toISOString(), actorId: 'synthetic-admin', actorEmail: 'admin@example.test', volunteerId: volunteer.id, volunteerName: volunteer.name, kind, changedFields });}
 };
 // Mirrors the Worker: newest first, 50 per page, resumed by the (occurredAt, id) of the last entry shown.
 const historyPage = (before: { id: string } | null): Pick<ResultOf<'admin.volunteer.history'>, 'changes' | 'older'> => {
@@ -150,8 +138,8 @@ const historyPage = (before: { id: string } | null): Pick<ResultOf<'admin.volunt
   const page = newest.slice(start, start + 50);
   return { changes: page, older: start + 50 < newest.length ? { occurredAt: page.at(-1)!.occurredAt, id: page.at(-1)!.id } : null };
 };
-for (let index = 0; index < Number(new URLSearchParams(location.search).get('history') ?? 0); index++) record({ id: volunteers[0]!.id, name: 'Synthetic Volunteer 01' }, 'updated', [{ field: 'name', before: `Earlier ${index}`, after: `Earlier ${index + 1}` }]);
-const roster: ResultOf<'admin.volunteer.read'>['volunteers'][number][] = volunteers.map(volunteer => ({ ...volunteer }));
+for (let index = 0; index < Number(new URLSearchParams(location.search).get('history') ?? 0); index++) {record({ id: volunteers[0]!.id, name: 'Synthetic Volunteer 01' }, 'updated', [{ field: 'name', before: `Earlier ${index}`, after: `Earlier ${index + 1}` }]);}
+const roster: Array<ResultOf<'admin.volunteer.read'>['volunteers'][number]> = volunteers.map(volunteer => ({ ...volunteer }));
 
 const identity: ResultOf<'session.me'> = { ...revisions, user: { id: 'synthetic-admin', email: 'admin@example.test', active: true, roles: ['administrator'], volunteerId: null, centerIds: [center.id] }, centers: [center] };
 
@@ -159,16 +147,16 @@ const readSessions = new URLSearchParams(location.search).has('read-session');
 let sessionExchanges = 0, scheduleReads = 0;
 let apiReadCount = 0;
 const fixtureFetch: typeof fetch = async (input, init) => {
-  if (input === '/client-config') return Response.json({ oauthClientId: 'synthetic.apps.googleusercontent.com', timeZone: 'America/New_York' });
+  if (input === '/client-config') {return Response.json({ oauthClientId: 'synthetic.apps.googleusercontent.com', timeZone: 'America/New_York' });}
   const latency = Math.min(1000, Math.max(0, Number(new URLSearchParams(location.search).get('latency')) || 0));
-  if (latency) await new Promise(resolve => setTimeout(resolve, latency));
-  if (input === '/api/identity' && readSessions) return Response.json({ ok: true, data: { credential: 'g1.synthetic-proof', expiresAt: Date.now() + 60000 } });
-  if (input !== '/api' && input !== '/api/schedule') throw new Error('Synthetic workspace blocks external requests');
-  const request = JSON.parse(String(init?.body));
+  if (latency) {await new Promise(resolve => { setTimeout(resolve, latency); });}
+  if (input === '/api/identity' && readSessions) {return Response.json({ ok: true, data: { credential: 'g1.synthetic-proof', expiresAt: Date.now() + 60_000 } });}
+  if (input !== '/api' && input !== '/api/schedule') {throw new Error('Synthetic workspace blocks external requests');}
+  const request = JSON.parse(String(init?.body)) as { operation?: unknown; credential?: string; expectedRevision?: number; payload?: unknown };
   const operation = String(request.operation);
-  if (operation.endsWith('.read')) document.querySelector('#sync-read-count')!.textContent = String(++apiReadCount);
+  if (operation.endsWith('.read')) {document.querySelector('#sync-read-count')!.textContent = String(++apiReadCount);}
   if (readSessions && ['admin.sync.read', 'admin.insights.read', 'center.candidate.read', 'admin.schedule.read', 'admin.schedule.preview'].includes(operation)
-    && request.credential !== `read-${sessionExchanges}`) throw new Error('Incorrect synthetic read-session credential');
+    && request.credential !== `read-${sessionExchanges}`) {throw new Error('Incorrect synthetic read-session credential');}
   let data: unknown;
   switch (operation) {
     case 'admin.sync.read': data = { ...synchronization, ...revisions }; break;
@@ -177,7 +165,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = { ...revisions, status: synchronization.status, job: synchronization.job }; break;
     }
     case 'admin.import.mapping.upsert': {
-      if (request.expectedRevision !== revisions.dataRevision) return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });
+      if (request.expectedRevision !== revisions.dataRevision) {return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });}
       const payload = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload);
       const mapping = { id: `mapping-${payload.sourceParticipantId}`, source: 'whenIsGood', ...payload };
       const pending = synchronization.pending.filter(row => row.id !== payload.sourceParticipantId);
@@ -187,12 +175,12 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = { ...revisions, mapping }; break;
     }
     case 'session.me': {
-      if (readSessions && request.credential !== 'g1.synthetic-proof') return Response.json({ ok: false, error: { code: 'INVALID_REQUEST', message: 'Use split sign-in.', details: { signInProtocol: 3 } } }, { status: 400 });
+      if (readSessions && request.credential !== 'g1.synthetic-proof') {return Response.json({ ok: false, error: { code: 'INVALID_REQUEST', message: 'Use split sign-in.', details: { signInProtocol: 3 } } }, { status: 400 });}
       sessionExchanges++; document.documentElement.dataset.sessionExchanges = String(sessionExchanges);
-      data = readSessions ? { ...identity, readSession: { credential: `read-${sessionExchanges}`, expiresAt: Date.now() + 900000 } } : identity; break;
+      data = readSessions ? { ...identity, readSession: { credential: `read-${sessionExchanges}`, expiresAt: Date.now() + 900_000 } } : identity; break;
     }
     case 'admin.schedule.read': {
-      if (readSessions && (input !== '/api/schedule' || request.credential !== `read-${sessionExchanges}`)) throw new Error('Incorrect synthetic read protocol');
+      if (readSessions && (input !== '/api/schedule' || request.credential !== `read-${sessionExchanges}`)) {throw new Error('Incorrect synthetic read protocol');}
       document.documentElement.dataset.scheduleReads = String(++scheduleReads);
       data = schedule; break;
     }
@@ -213,7 +201,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
     case 'admin.volunteer.read': data = { ...revisions, volunteers: roster, ...historyPage(null) }; break;
     case 'admin.volunteer.history': data = { ...revisions, ...historyPage(Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).before) }; break;
     case 'admin.volunteer.create': {
-      if (request.expectedRevision !== revisions.dataRevision) return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });
+      if (request.expectedRevision !== revisions.dataRevision) {return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });}
       const payload = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload);
       const volunteer = { id: `synthetic-new-${roster.length}`, name: payload.name, email: payload.email, lifecycleStatus: 'newly-joined' as const, interviewStatus: 'incomplete' as const, readinessRank: null };
       record(volunteer, 'added', [{ field: 'name', before: null, after: volunteer.name }, { field: 'email', before: null, after: volunteer.email }, { field: 'status', before: null, after: volunteer.lifecycleStatus }]);
@@ -222,10 +210,10 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = { ...revisions, volunteer }; break;
     }
     case 'admin.volunteer.update': {
-      if (request.expectedRevision !== revisions.dataRevision) return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });
+      if (request.expectedRevision !== revisions.dataRevision) {return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });}
       const payload = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload);
       const volunteer = roster.find(row => row.id === payload.volunteerId);
-      if (!volunteer) return Response.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Volunteer not found.' } });
+      if (!volunteer) {return Response.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Volunteer not found.' } });}
       record({ id: volunteer.id, name: payload.name }, 'updated', [
         ...volunteer.name === payload.name ? [] : [{ field: 'name' as const, before: volunteer.name, after: payload.name }],
         ...volunteer.email === payload.email ? [] : [{ field: 'email' as const, before: volunteer.email, after: payload.email }],
@@ -236,10 +224,10 @@ const fixtureFetch: typeof fetch = async (input, init) => {
     }
 
     case 'admin.volunteer.remove': {
-      if (request.expectedRevision !== revisions.dataRevision) return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });
+      if (request.expectedRevision !== revisions.dataRevision) {return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });}
       const payload = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload);
       const volunteer = roster.find(row => row.id === payload.volunteerId);
-      if (!volunteer) return Response.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Volunteer not found.' } });
+      if (!volunteer) {return Response.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Volunteer not found.' } });}
       record(volunteer, 'removed', [{ field: 'status', before: volunteer.lifecycleStatus, after: 'inactive' }]);
       Object.assign(volunteer, { lifecycleStatus: 'inactive' });
       revisions.dataRevision++;
@@ -264,8 +252,8 @@ for (const dimension of ['width', 'height']) {
   control.value = params.get(dimension) ?? '';
 }
 document.querySelector('#check-layout')!.addEventListener('click', () => {
-  const failures: string[] = [];
-  const check = (condition: boolean, message: string) => { if (!condition) failures.push(message); };
+  const failures: Array<string> = [];
+  const check = (condition: boolean, message: string) => { if (!condition) {failures.push(message);} };
   const expectedWidth = Number(document.querySelector<HTMLInputElement>('#expected-width')!.value);
   const expectedHeight = Number(document.querySelector<HTMLInputElement>('#expected-height')!.value);
   check(location.pathname === '/__browser-check', 'Wrong target URL');
@@ -293,7 +281,7 @@ document.querySelector('#check-layout')!.addEventListener('click', () => {
       check(style.maxHeight === 'none' && region.scrollHeight <= region.clientHeight + 1, 'Schedule rows are vertically clipped');
     } else {
       check(style.overflowY === 'auto' && style.maxHeight !== 'none', 'Bounded scroll CSS is missing or stale');
-      check(region.clientHeight <= Math.min(28 * parseFloat(getComputedStyle(document.documentElement).fontSize), innerHeight * .55) + 1, 'Table exceeds height cap');
+      check(region.clientHeight <= Math.min(28 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize), innerHeight * .55) + 1, 'Table exceeds height cap');
       check(region.scrollTop > 0 && sticky && getComputedStyle(header).position === 'sticky', 'Table does not scroll with a pinned header');
     }
     check(region.tabIndex === 0 && !!region.getAttribute('aria-label'), 'Scroll region lacks keyboard access or name');

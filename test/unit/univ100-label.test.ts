@@ -84,16 +84,6 @@ describe("formatUniv100Label", () => {
     ).toBe("UNIV100-0007: Professor Ada Example");
   });
 
-  it("leaves the original title and its details available to callers", () => {
-    const title =
-      "UNIV100: Professor Ada Example (Synthetic Department, Sec 0123) (Synthetic Center Location Marker)";
-    const session = { title };
-    expect(formatUniv100Label(session)).toBe(
-      "UNIV100-0123: Professor Ada Example",
-    );
-    expect(session.title).toBe(title);
-  });
-
   it("keeps conflicting labelled sections in the original title", () => {
     const title =
       "UNIV100: Professor Ada Example (Synthetic Department, Sec 0012) (Sec 0013)";

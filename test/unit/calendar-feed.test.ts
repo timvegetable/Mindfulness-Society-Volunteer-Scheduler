@@ -4,12 +4,21 @@ import { serializeCalendarFeed } from '../../src/shared/domain/calendar-feed';
 
 it('publishes only this volunteer’s current future assignments at the correct local time', async () => {
   const snapshot = emptySnapshot();
-  snapshot.centers = [{ id: 'center-1', name: 'North Center', active: true }];
+  snapshot.centers = [
+    { id: 'center-current', name: 'North Center', active: true },
+    { id: 'center-other', name: 'Other Volunteer Center', active: true },
+    { id: 'center-cancelled-session', name: 'Cancelled Session Center', active: true },
+    { id: 'center-past', name: 'Past Center', active: true },
+    { id: 'center-preview', name: 'Preview Center', active: true },
+    { id: 'center-cancelled-assignment', name: 'Cancelled Assignment Center', active: true },
+  ];
   snapshot.sessions = [
-    { id: 'session-current', kind: 'center', centerId: 'center-1', title: 'North Center', date: '2026-11-01', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
-    { id: 'session-other', kind: 'center', centerId: 'center-1', title: 'North Center', date: '2026-11-02', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
-    { id: 'session-cancelled', kind: 'center', centerId: 'center-1', title: 'North Center', date: '2026-11-03', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'cancelled' },
-    { id: 'session-past', kind: 'center', centerId: 'center-1', title: 'North Center', date: '2026-10-30', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
+    { id: 'session-current', kind: 'center', centerId: 'center-current', title: 'North Center', date: '2026-11-01', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
+    { id: 'session-other', kind: 'center', centerId: 'center-other', title: 'Other Volunteer Center', date: '2026-11-02', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
+    { id: 'session-cancelled', kind: 'center', centerId: 'center-cancelled-session', title: 'Cancelled Session Center', date: '2026-11-03', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'cancelled' },
+    { id: 'session-past', kind: 'center', centerId: 'center-past', title: 'Past Center', date: '2026-10-30', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
+    { id: 'session-preview', kind: 'center', centerId: 'center-preview', title: 'Preview Center', date: '2026-11-04', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
+    { id: 'session-revoked', kind: 'center', centerId: 'center-cancelled-assignment', title: 'Cancelled Assignment Center', date: '2026-11-05', start: '10:00', end: '11:00', timeZone: 'America/New_York', requiredStaffCount: 1, status: 'locked' },
   ];
   snapshot.schedulingRuns = [
     { id: 'published', inputRevision: 1, outputRevision: 4, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] },
@@ -20,24 +29,31 @@ it('publishes only this volunteer’s current future assignments at the correct 
     { id: 'other-owner', sessionId: 'session-other', volunteerId: 'volunteer-2', scheduleRevision: 4, status: 'assigned' },
     { id: 'cancelled-session', sessionId: 'session-cancelled', volunteerId: 'volunteer-1', scheduleRevision: 4, status: 'assigned' },
     { id: 'past-assignment', sessionId: 'session-past', volunteerId: 'volunteer-1', scheduleRevision: 4, status: 'assigned' },
-    { id: 'preview-only', sessionId: 'session-other', volunteerId: 'volunteer-1', scheduleRevision: 5, status: 'assigned' },
-    { id: 'cancelled-assignment', sessionId: 'session-other', volunteerId: 'volunteer-1', scheduleRevision: 4, status: 'cancelled', cancellationReason: 'private reason' },
+    { id: 'preview-only', sessionId: 'session-preview', volunteerId: 'volunteer-1', scheduleRevision: 5, status: 'assigned' },
+    { id: 'cancelled-assignment', sessionId: 'session-revoked', volunteerId: 'volunteer-1', scheduleRevision: 4, status: 'cancelled', cancellationReason: 'private reason' },
   ];
   snapshot.backups = [{ id: 'backup-only', sessionId: 'session-current', volunteerId: 'volunteer-1', scheduleRevision: 4, position: 1, status: 'available' }];
   snapshot.dataRevision = 8;
 
   const feed = await serializeCalendarFeed(snapshot, 'volunteer-1', new Date('2026-10-31T12:00:00.000Z'));
+  const events = [...feed.matchAll(/BEGIN:VEVENT\r\n([\s\S]*?)END:VEVENT/g)].map(match => ({
+    summary: match[1]!.match(/SUMMARY:([^\r\n]+)/)?.[1],
+    start: match[1]!.match(/DTSTART:([^\r\n]+)/)?.[1],
+    end: match[1]!.match(/DTEND:([^\r\n]+)/)?.[1],
+    status: match[1]!.match(/STATUS:([^\r\n]+)/)?.[1],
+  }));
 
-  expect(feed).toContain('SUMMARY:North Center\r\n');
   expect(feed).not.toContain('METHOD:PUBLISH');
-  expect(feed).toContain('DTSTART:20261101T150000Z\r\n');
-  expect(feed).toContain('DTEND:20261101T160000Z\r\n');
   expect(feed).toContain('X-WR-TIMEZONE:America/New_York\r\n');
-  expect(feed).not.toContain('session-other');
   expect(feed).not.toContain('private reason');
-  expect(feed).not.toContain('volunteer-2');
-  expect(feed).not.toContain('session-cancelled');
-  expect(feed).not.toContain('session-past');
+  expect(feed).not.toContain('Other Volunteer Center');
+  expect(feed).not.toContain('Past Center');
+  expect(feed).not.toContain('Preview Center');
+  expect(events).toEqual([
+    { summary: 'North Center', start: '20261101T150000Z', end: '20261101T160000Z', status: 'CONFIRMED' },
+    { summary: 'Cancelled Session Center', start: '20261103T150000Z', end: '20261103T160000Z', status: 'CANCELLED' },
+    { summary: 'Cancelled Assignment Center', start: '20261105T150000Z', end: '20261105T160000Z', status: 'CANCELLED' },
+  ]);
 });
 
 it('does not expose a backup position until the backup is promoted', async () => {
@@ -121,9 +137,9 @@ it('escapes calendar text and folds content lines at UTF-8 octet boundaries', as
   snapshot.assignments = [{ id: 'assignment-1', sessionId: 'session-1', volunteerId: 'volunteer-1', scheduleRevision: 4, status: 'assigned' }];
   const feed = await serializeCalendarFeed(snapshot, 'volunteer-1', new Date('2026-10-31T12:00:00.000Z'));
   const physicalLines = feed.split('\r\n');
-  const unfolded = physicalLines.reduce<string[]>((lines, line) => {
-    if (line.startsWith(' ') && lines.length) lines[lines.length - 1] += line.slice(1);
-    else if (line) lines.push(line);
+  const unfolded = physicalLines.reduce<Array<string>>((lines, line) => {
+    if (line.startsWith(' ') && lines.length) {lines[lines.length - 1] += line.slice(1);}
+    else if (line) {lines.push(line);}
     return lines;
   }, []);
 

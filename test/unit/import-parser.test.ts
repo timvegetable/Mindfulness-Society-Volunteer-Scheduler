@@ -6,19 +6,22 @@ const fixture = (name: string) => readFileSync(new URL(`../fixtures/import-${nam
 const zone = 'America/New_York';
 const volunteer = (id: string, email: string): Volunteer => ({ id, email, name: id, lifecycleStatus: 'active', interviewStatus: 'complete', readinessRank: 1 });
 describe('WhenIsGood parser', () => {
-  it.each(['normal', 'native'])('parses %s participants, creates stable IDs and merges adjacent intervals', format => {
+  it.each([
+    { format: 'normal', firstEmail: 'alice@example.test', secondEmail: 'other@example.test' },
+    { format: 'native', firstEmail: null, secondEmail: null },
+  ])('parses $format participants, creates stable IDs and merges adjacent intervals', ({ format, firstEmail, secondEmail }) => {
     const result = parseWhenIsGood(fixture(format), zone);
     expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) {return;}
     expect(result.participants).toEqual([
-      { id: 'a', name: 'Alice', email: format === 'normal' ? 'alice@example.test' : null, intervals: [{ weekday: 1, start: '09:00', end: '11:00', timeZone: zone }] },
-      { id: 'participant-2', name: 'Unmatched', email: format === 'normal' ? 'other@example.test' : null, intervals: [] },
+      { id: 'a', name: 'Alice', email: firstEmail, intervals: [{ weekday: 1, start: '09:00', end: '11:00', timeZone: zone }] },
+      { id: 'participant-2', name: 'Unmatched', email: secondEmail, intervals: [] },
     ]);
   });
   it('decodes entities and nested keyed collections, alternate fields, dates, minute and AM/PM clocks', () => {
     const result = parseWhenIsGood(fixture('alternate'), zone);
     expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) {return;}
     expect(result.participants).toEqual([{ id: 'p1', name: 'Dana & Lee', email: 'dana@example.test', intervals: [
       { weekday: 1, start: '09:00', end: '11:00', timeZone: zone },
       { weekday: 2, start: '13:30', end: '15:00', timeZone: zone },
@@ -49,7 +52,7 @@ describe('WhenIsGood parser', () => {
   });
 });
 describe('participant matching', () => {
-  const participants: ImportParticipant[] = [{ id: 'a', name: 'Alice', email: ' ALICE@example.test ', intervals: [] }, { id: 'b', name: 'Bob', email: null, intervals: [] }];
+  const participants: Array<ImportParticipant> = [{ id: 'a', name: 'Alice', email: ' ALICE@example.test ', intervals: [] }, { id: 'b', name: 'Bob', email: null, intervals: [] }];
   it('matches normalized email and preserves unmatched participants', () => {
     const result = stageParticipants(participants, [volunteer('v1', 'alice@example.test')], []);
     expect(result.matchedCount).toBe(1);

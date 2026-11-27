@@ -2,10 +2,24 @@ import { describe, expect, it } from 'vitest';
 import worker from '../../src/worker';
 import type { Bindings } from '../../src/worker/runtime/live';
 
-const env = {
+const env: Bindings = {
+  DB: {
+    prepare() { throw new Error('Unexpected D1 access in HTTP pre-auth test'); },
+    batch() { throw new Error('Unexpected D1 access in HTTP pre-auth test'); },
+    exec() { throw new Error('Unexpected D1 access in HTTP pre-auth test'); },
+    withSession() { throw new Error('Unexpected D1 access in HTTP pre-auth test'); },
+    dump() { throw new Error('Unexpected D1 access in HTTP pre-auth test'); },
+  },
+  SYNC_QUEUE: { send: async () => {} },
+  SYNC_DEAD_LETTER_QUEUE: 'unused',
+  DISPLAY_INCREMENT_MINUTES: '30',
+  OPERATING_HOURS_START: '09:00',
+  OPERATING_HOURS_END: '21:00',
+  ADMIN_EMAILS: '',
+  EMAIL_FROM: 'unused@example.test',
   OAUTH_CLIENT_ID: 'public-client', TIME_ZONE: 'America/New_York', EMAIL_API_KEY: 'never-expose',
-  ASSETS: { fetch: async () => new Response('static asset') },
-} as unknown as Bindings;
+  ASSETS: { fetch: async () => new Response('static asset'), connect() { throw new Error('Unused socket'); } },
+};
 
 describe('Worker HTTP boundary', () => {
   it('exposes only the public client configuration', async () => {
@@ -22,7 +36,7 @@ describe('Worker HTTP boundary', () => {
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
   });
   it('rejects wrong content type, malformed and oversized JSON before authentication', async () => {
-    for (const [body, type, status] of [['{}', 'text/plain', 415], ['{', 'application/json', 400], [JSON.stringify('x'.repeat(65536)), 'application/json', 400]] as const) {
+    for (const [body, type, status] of [['{}', 'text/plain', 415], ['{', 'application/json', 400], [JSON.stringify('x'.repeat(65_536)), 'application/json', 400]] as const) {
       const response = await worker.fetch(new Request('http://local/api', { method: 'POST', headers: { 'Content-Type': type }, body }), env);
       expect(response.status).toBe(status);
       expect(await response.json()).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });

@@ -10,13 +10,13 @@ import { applySql, createTestDatabase } from '../helpers/database';
 const secret = 'ab'.repeat(32);
 const envConfig = { SCHEDULE_READ_MODE: 'enabled' as const, SCHEDULE_READ_KEY: secret,
   SCHEDULE_READ_AUDIENCE: 'synthetic', OAUTH_CLIENT_ID: 'client' };
-const workspaces: string[] = [];
+const workspaces: Array<string> = [];
 
-function runCleanupCli(args: string[]) {
+function runCleanupCli(args: Array<string>) {
   const result = spawnSync(process.execPath, [resolve('scripts/prepare-test-data-cleanup.mjs'), ...args], {
     cwd: process.cwd(), encoding: 'utf8', maxBuffer: 1024 * 1024,
   });
-  if (result.error) throw result.error;
+  if (result.error) {throw result.error;}
   return result;
 }
 
@@ -98,14 +98,14 @@ it('prepares an offline cleanup batch that preserves the audit rows and refreshe
   expect(cleanedSeedSql.length).toBeGreaterThan(seedSql.length);
 
   const manifest = JSON.parse(await readFile(`${outputPrefix}.manifest.json`, 'utf8'));
-  const plan = JSON.parse(await readFile(`${outputPrefix}.request.json`, 'utf8')) as { batch: { sql: string; params: unknown[] }[] };
+  const plan = JSON.parse(await readFile(`${outputPrefix}.request.json`, 'utf8')) as { batch: Array<{ sql: string; params: Array<unknown> }> };
   expect(manifest).toMatchObject({ sourceDataRevision: 8, sourceSchedulingInputRevision: 5,
     sourceScheduleViewRevision: 41, targetDataRevision: 9, targetSchedulingInputRevision: 6,
     targetScheduleViewRevision: 43, operations: { candidatesCancelled: 3, sessionsCancelled: 1,
       usersDeactivated: 1, volunteersRemoved: 1 }, productionContacted: false });
   expect(plan.batch.length).toBe(manifest.statements);
   const seedManifest = JSON.parse(await readFile(`${seedOutputPrefix}.manifest.json`, 'utf8'));
-  const seedPlan = JSON.parse(await readFile(`${seedOutputPrefix}.request.json`, 'utf8')) as { batch: { sql: string; params: unknown[] }[] };
+  const seedPlan = JSON.parse(await readFile(`${seedOutputPrefix}.request.json`, 'utf8')) as { batch: Array<{ sql: string; params: Array<unknown> }> };
   expect(seedManifest).toMatchObject({ kind: 'private-seed-cleanup', databaseId: null, sourceDataRevision: 0,
     sourceSchedulingInputRevision: 0, sourceScheduleViewRevision: 99, targetDataRevision: 1,
     targetSchedulingInputRevision: 1, targetScheduleViewRevision: 101, sourceModified: false,
@@ -150,7 +150,7 @@ it('prepares an offline cleanup batch that preserves the audit rows and refreshe
     const { credential } = await tickets.issue({ id: 'cleanup-admin', email: 'cleanup-admin@example.invalid' }, Math.floor(readAt / 1000) + 3600, readAt);
     const response = await readSchedule(new Request('https://app.invalid/api/schedule', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation: 'admin.schedule.read', credential, payload: {} }) }), { ...envConfig, DB: local.db }, readAt);
-    const body = await response.json() as { ok: boolean; data?: { sessions: { id: string; status: string }[]; volunteers: { id: string }[]; dataRevision: number; schedulingInputRevision: number } };
+    const body = await response.json<{ ok: boolean; data?: { sessions: Array<{ id: string; status: string }>; volunteers: Array<{ id: string }>; dataRevision: number; schedulingInputRevision: number } }>();
     expect(response.status).toBe(200);
     expect(body).toMatchObject({ ok: true, data: { dataRevision: 9, schedulingInputRevision: 6 } });
     expect(body.data?.sessions).toContainEqual(expect.objectContaining({ id: 'cleanup-session', status: 'cancelled' }));
@@ -173,7 +173,7 @@ it('rejects a stale cleanup plan before changing any target record', async () =>
   await writeFile(targetsPath, JSON.stringify(readTargets), { mode: 0o600 });
   await writeFile(configPath, JSON.stringify({ d1_databases: [{ binding: 'DB', database_id: '11111111-1111-4111-8111-111111111111' }] }), { mode: 0o600 });
   expect(runCleanupCli(['--backup', backupPath, '--targets', targetsPath, '--out', outputPrefix, '--config', configPath]).status).toBe(0);
-  const plan = JSON.parse(await readFile(`${outputPrefix}.request.json`, 'utf8')) as { batch: { sql: string; params: unknown[] }[] };
+  const plan = JSON.parse(await readFile(`${outputPrefix}.request.json`, 'utf8')) as { batch: Array<{ sql: string; params: Array<unknown> }> };
 
   const local = await createTestDatabase({ seed: false, scheduleReads: true });
   try {

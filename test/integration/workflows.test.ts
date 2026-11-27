@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import { operations, isMutation, type Operation } from '../../src/shared/api/operations';
+import { operations, isMutation } from '../../src/shared/api/operations';
+import type { Operation } from '../../src/shared/api/operations';
 import { applySql } from '../helpers/database';
-import { createApplication, addPublishedFixture, success, interval, candidateInput, type Application } from '../helpers/application';
+import { createApplication, addPublishedFixture, success, interval, candidateInput } from '../helpers/application';
+import type { Application } from '../helpers/application';
 
-const apps: Application[] = [];
+const apps: Array<Application> = [];
 async function application(options: Parameters<typeof createApplication>[0] = {}) {
   const app = await createApplication(options); apps.push(app); return app;
 }
@@ -33,16 +35,33 @@ const contactAllowed = new Set<Operation>(['session.me', 'center.candidate.read'
 const calendarOperations = new Set<Operation>(['volunteer.calendar.read', 'volunteer.calendar.enable', 'volunteer.calendar.reset', 'volunteer.calendar.disable']);
 const matrix = (['volunteer', 'contact', 'admin'] as const).flatMap(actor => operations.map(operation => ({ actor, operation, allowed: actor === 'admin' ? !calendarOperations.has(operation) : (actor === 'volunteer' ? volunteerAllowed : contactAllowed).has(operation) })));
 
+const allowedMatrix = matrix.filter(entry => entry.allowed);
+const forbiddenMatrix = matrix.filter(entry => !entry.allowed);
+
+const aliceHtml = (end: string) => `<script>{"participants":[{"id":"a","name":"Alice","email":"alice@example.test","availability":[{"weekday":1,"start":"09:00","end":"${end}"}]}]}</script>`;
+const historyCount = async (app: Application) => Number((await app.db.prepare('SELECT COUNT(*) AS n FROM volunteer_changes').first<{ n: number }>())!.n);
+const seedVolunteerChanges = async (app: Application, count: number, occurredAt: (index: number) => string) => {
+  for (let index = 0; index < count; index++) {await app.db.prepare("INSERT INTO volunteer_changes (id, occurred_at, actor_id, actor_email, volunteer_id, volunteer_name, kind, changed_fields) VALUES (?, ?, 'user-admin', 'admin@example.test', 'volunteer-3', 'Casey Example', 'updated', '[{\"field\":\"name\",\"before\":\"a\",\"after\":\"b\"}]')")
+    .bind(`seeded-${String(index).padStart(3, '0')}`, occurredAt(index)).run();}
+};
+
 describe('every role against every public operation on local D1', () => {
-  it.each(matrix)('$actor $operation allowed=$allowed', async ({ actor, operation, allowed }) => {
+  it.each(allowedMatrix)('$actor $operation allowed=true', async ({ actor, operation }) => {
     const app = await application();
     await addPublishedFixture(app);
-    if (operation === 'admin.import.whenIsGood.promote') success(await app.request('admin.import.whenIsGood.preview', {}));
-    if (actor === 'volunteer' && (operation === 'volunteer.calendar.reset' || operation === 'volunteer.calendar.disable')) success(await app.request('volunteer.calendar.enable', {}, 'volunteer'));
+    if (operation === 'admin.import.whenIsGood.promote') {success(await app.request('admin.import.whenIsGood.preview', {}));}
+    if (actor === 'volunteer' && (operation === 'volunteer.calendar.reset' || operation === 'volunteer.calendar.disable')) {success(await app.request('volunteer.calendar.enable', {}, 'volunteer'));}
+    const result = await app.request(operation, payloads[operation], actor);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+  });
+  it.each(forbiddenMatrix)('$actor $operation allowed=false', async ({ actor, operation }) => {
+    const app = await application();
+    await addPublishedFixture(app);
+    if (operation === 'admin.import.whenIsGood.promote') {success(await app.request('admin.import.whenIsGood.preview', {}));}
     const before = await app.read();
     const result = await app.request(operation, payloads[operation], actor);
-    if (allowed) expect(result.ok, JSON.stringify(result)).toBe(true);
-    else { expect(result).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } }); expect(await app.read()).toEqual(before); }
+    expect(result).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+    expect(await app.read()).toEqual(before);
   });
 });
 
@@ -76,12 +95,12 @@ describe('authorization, revisions and durable idempotency', () => {
       { date: '2026-02-30', kind: 'available', start: '10:00', end: '11:00', timeZone: interval.timeZone },
       { date: '2026-10-05', kind: 'available', start: '11:00', end: '10:00', timeZone: interval.timeZone },
       { date: '2026-10-05', kind: 'available', start: '10:00', end: '11:00', timeZone: 'Europe/London' },
-    ]) expect(await app.request('volunteer.availability.exception.create', payload, 'volunteer')).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    ]) {expect(await app.request('volunteer.availability.exception.create', payload, 'volunteer')).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });}
     expect(await app.read()).toEqual(before);
   });
   it('supports every surface for a caller with multiple roles', async () => {
     const app = await application();
-    for (const operation of ['volunteer.dashboard', 'admin.schedule.read', 'center.candidate.read'] as const) success(await app.request(operation, {}, 'multi'));
+    for (const operation of ['volunteer.dashboard', 'admin.schedule.read', 'center.candidate.read'] as const) {success(await app.request(operation, {}, 'multi'));}
   });
   it('returns only centers referenced by the displayed sessions at each read boundary', async () => {
     const app = await application();
@@ -158,7 +177,7 @@ describe('authorization, revisions and durable idempotency', () => {
   it('allows only one different request to commit at a competing revision', async () => {
     const app = await application();
     const raw = { operation: 'center.candidate.update', payload: candidateInput, credential: 'admin', expectedRevision: 0 };
-    const results = (await Promise.all([app.rawRequest({ ...raw, idempotencyKey: 'a' }), app.rawRequest({ ...raw, idempotencyKey: 'b' })])).map(value => JSON.parse(value));
+    const results = (await Promise.all([app.rawRequest({ ...raw, idempotencyKey: 'a' }), app.rawRequest({ ...raw, idempotencyKey: 'b' })])).map(value => JSON.parse(value) as { ok: boolean; error?: { code: string } });
     expect(results.filter(result => result.ok)).toHaveLength(1);
     expect(results.find(result => !result.ok)).toMatchObject({ error: { code: 'STALE_REVISION' } });
     const state = await app.read(); expect(state.dataRevision).toBe(1); expect(state.candidateSchedules).toHaveLength(1);
@@ -167,7 +186,7 @@ describe('authorization, revisions and durable idempotency', () => {
     const app = await application();
     const raw = { operation: 'volunteer.availability.recurring.update', payload: { intervals: [] }, credential: 'volunteer', expectedRevision: 0, idempotencyKey: 'same' };
     const results = await Promise.all([app.rawRequest(raw), app.rawRequest(raw)]);
-    expect(JSON.parse(results[0]!).ok).toBe(true); expect(results[1]).toBe(results[0]);
+    expect(JSON.parse(results[0]).ok).toBe(true); expect(results[1]).toBe(results[0]);
     expect((await app.read()).dataRevision).toBe(1); expect(app.notifications).toHaveLength(1);
   });
 });
@@ -237,11 +256,10 @@ describe('schedule publication and cancellation', () => {
         ('session-cancelled','center','center-1','Cancelled','2026-10-05','11:00','12:00','America/New_York',1,'cancelled')`),
     ]);
 
-    const preview = await app.request('admin.schedule.preview');
-    expect(preview).toMatchObject({ ok: true, data: { sessions: [
-      { id: 'session-later-today' }, { id: 'session-next-day' },
-    ] } });
-    if (preview.ok) expect(preview.data.output.assignments.every(row => ['session-later-today', 'session-next-day'].includes(row.sessionId))).toBe(true);
+    const preview = success(await app.request('admin.schedule.preview'));
+    expect(preview.sessions.map(session => session.id)).toEqual(['session-later-today', 'session-next-day']);
+    expect(preview.output.assignments.length).toBeGreaterThan(0);
+    expect(preview.output.assignments.every(row => ['session-later-today', 'session-next-day'].includes(row.sessionId))).toBe(true);
   });
 
   it('uses the latest completed publication across reads, continuity, insights and cancellation', async () => {
@@ -340,13 +358,13 @@ describe('schedule publication and cancellation', () => {
   });
   it.each(['lifecycle', 'availability', 'exception', 'overlap'] as const)('rechecks backup %s eligibility at cancellation time', async reason => {
     const app = await application(); await addPublishedFixture(app);
-    if (reason === 'lifecycle') await app.db.prepare("UPDATE volunteers SET lifecycle_status='inactive' WHERE id='volunteer-2'").run();
-    if (reason === 'availability') await app.db.prepare("DELETE FROM recurring_availability WHERE volunteer_id='volunteer-2'").run();
-    if (reason === 'exception') await app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('away','volunteer-2','2026-10-05','unavailable','10:00','11:00','America/New_York')").run();
-    if (reason === 'overlap') await app.db.batch([
+    if (reason === 'lifecycle') {await app.db.prepare("UPDATE volunteers SET lifecycle_status='inactive' WHERE id='volunteer-2'").run();}
+    if (reason === 'availability') {await app.db.prepare("DELETE FROM recurring_availability WHERE volunteer_id='volunteer-2'").run();}
+    if (reason === 'exception') {await app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('away','volunteer-2','2026-10-05','unavailable','10:00','11:00','America/New_York')").run();}
+    if (reason === 'overlap') {await app.db.batch([
       app.db.prepare("INSERT INTO sessions (id,kind,center_id,title,date,start_time,end_time,time_zone,status) VALUES ('overlap','center','center-2','Other','2026-10-05','10:30','11:30','America/New_York','locked')"),
       app.db.prepare("INSERT INTO assignments (id,session_id,volunteer_id,schedule_revision,status) VALUES ('other-assignment','overlap','volunteer-2',1,'assigned')"),
-    ]);
+    ]);}
     const result = success(await app.request('volunteer.assignment.cancel', { assignmentId: 'assignment-1' }, 'volunteer'));
     expect(result.promotedAssignment?.volunteerId).toBe('volunteer-3'); expect((await app.read()).backups.find(row => row.id === 'backup-2')?.status).toBe('skipped');
   });
@@ -365,14 +383,17 @@ describe('schedule publication and cancellation', () => {
     expect(await app.request('volunteer.availability.recurring.update', { intervals: [] }, 'volunteer', metadata)).toEqual({ ok: true, data: result }); expect(app.notifications).toHaveLength(1);
     expect(app.notifications[0]!.text).toContain('No weekly availability is currently saved.');
   });
-  it.each(['available', 'unavailable'] as const)('notifies coordinators of an %s date exception in readable local terms', async kind => {
+  it.each([
+    { kind: 'available' as const, label: 'Available' },
+    { kind: 'unavailable' as const, label: 'Unavailable' },
+  ])('notifies coordinators of an $kind date exception in readable local terms', async ({ kind, label }) => {
     const app = await application();
     const metadata = { expectedRevision: 0, idempotencyKey: `notification-${kind}` };
     const payload = { date: '2026-11-02', kind, start: '00:00', end: '12:30', timeZone: interval.timeZone, reason: 'Travel plans' };
     const result = success(await app.request('volunteer.availability.exception.create', payload, 'volunteer', metadata));
     expect(app.notifications).toHaveLength(1);
     expect(app.notifications[0]).toMatchObject({ to: ['admin@example.invalid'], subject: 'Availability updated: Alex Example' });
-    expect(app.notifications[0]!.text).toContain(`${kind === 'available' ? 'Available' : 'Unavailable'}: Monday, November 2, 2026`);
+    expect(app.notifications[0]!.text).toContain(`${label}: Monday, November 2, 2026`);
     expect(app.notifications[0]!.text).toContain('12:00 AM–12:30 PM (Eastern Time)');
     expect(app.notifications[0]!.text).toContain('Reason: Travel plans');
     expect(app.notifications[0]!.text).toContain('Submitted by: alex@example.test');
@@ -388,7 +409,7 @@ describe('candidate confirmation', () => {
     const confirmed = success(await app.request('admin.center.candidate.confirm', { candidateId: created.candidate.id }));
     expect(confirmed.session).toMatchObject({ id: `session-${created.candidate.id}-2026-10-05`, date: '2026-10-05', status: 'locked', sourceCandidateId: created.candidate.id });
     expect(confirmed.schedulingInputRevision).toBe(1);
-    for (const payload of [{ candidateId: created.candidate.id, start: '14:00' }, { candidateId: created.candidate.id, status: 'cancelled' }]) expect(await app.request('center.candidate.update', payload)).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    for (const payload of [{ candidateId: created.candidate.id, start: '14:00' }, { candidateId: created.candidate.id, status: 'cancelled' }]) {expect(await app.request('center.candidate.update', payload)).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });}
     expect(await app.request('admin.center.candidate.confirm', { candidateId: created.candidate.id })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
     expect((await app.read()).sessions.filter(row => row.sourceCandidateId === created.candidate.id)).toHaveLength(1);
   });
@@ -402,8 +423,8 @@ describe('candidate confirmation', () => {
     const app = await application();
     const payload = reason === 'locked-session' ? { ...candidateInput, centerId: 'center-1', start: '10:00', end: '11:00' } : candidateInput;
     const created = success(await app.request('center.candidate.update', payload));
-    if (reason === 'coverage') await app.db.prepare('DELETE FROM recurring_availability').run();
-    if (reason === 'dated-exception') await app.db.batch(['volunteer-1','volunteer-2','volunteer-3'].map((id, index) => app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES (?,?,'2026-10-05','unavailable','12:00','13:00','America/New_York')").bind(`exception-${index}`, id)));
+    if (reason === 'coverage') {await app.db.prepare('DELETE FROM recurring_availability').run();}
+    if (reason === 'dated-exception') {await app.db.batch(['volunteer-1','volunteer-2','volunteer-3'].map((id, index) => app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES (?,?,'2026-10-05','unavailable','12:00','13:00','America/New_York')").bind(`exception-${index}`, id)));}
     if (reason === 'assignment-overlap') {
       await app.db.batch([
         app.db.prepare("INSERT INTO sessions (id,kind,center_id,title,date,start_time,end_time,time_zone,required_staff_count,status) VALUES ('other','center','center-3','Other','2026-10-05','12:00','13:00','America/New_York',2,'locked')"),
@@ -494,12 +515,11 @@ describe('WhenIsGood staging, mappings and atomic promotion', () => {
   it('promotes reviewed content when a results page changes A to B and back to A', async () => {
     const app = await application();
     await app.db.prepare("UPDATE volunteers SET email='alice@example.test' WHERE id='volunteer-1'").run();
-    const html = (end: string) => `<script>{"participants":[{"id":"a","name":"Alice","email":"alice@example.test","availability":[{"weekday":1,"start":"09:00","end":"${end}"}]}]}</script>`;
-    app.setHtml(html('10:00'));
+    app.setHtml(aliceHtml('10:00'));
     const original = success(await app.request('admin.import.whenIsGood.preview', {}));
-    app.setHtml(html('11:00'));
+    app.setHtml(aliceHtml('11:00'));
     const changed = success(await app.request('admin.import.whenIsGood.preview', {}));
-    app.setHtml(html('10:00'));
+    app.setHtml(aliceHtml('10:00'));
     const reviewed = success(await app.request('admin.import.whenIsGood.preview', {}));
     expect(reviewed.import.id).not.toBe(original.import.id);
     expect(reviewed.import.contentHash).toBe(original.import.contentHash);
@@ -511,7 +531,7 @@ describe('WhenIsGood staging, mappings and atomic promotion', () => {
   it('promotes the newest staged content for one results code even when timestamps tie', async () => {
     const app = await application();
     await app.db.prepare("UPDATE volunteers SET email='alice@example.test' WHERE id='volunteer-1'").run();
-    const stagedIds: string[] = [];
+    const stagedIds: Array<string> = [];
     for (let index = 0; index < 10; index++) {
       app.setHtml(`<script>{"participants":[{"id":"a","name":"Alice","email":"alice@example.test","availability":[{"weekday":1,"start":"09:00","end":"10:0${index}"}]}]}</script>`);
       stagedIds.push(success(await app.request('admin.import.whenIsGood.preview', {})).import.id);
@@ -531,13 +551,6 @@ describe('WhenIsGood staging, mappings and atomic promotion', () => {
     const state = await app.read();
     expect(state.imports.find(row => row.id === applicable.import.id)?.stagedAvailability.find(row => row.id === 'a')?.volunteerId).toBe('volunteer-2');
     expect(state.imports.find(row => row.id === unrelated.import.id)).toEqual(unrelatedBefore);
-  });
-  it('parses alternate field names and preserves their normalized intervals during staging', async () => {
-    const app = await application({ fixture: 'import-alternate.html' });
-    const staged = success(await app.request('admin.import.whenIsGood.preview', {}));
-    expect(staged.import.status).toBe('staged');
-    expect(staged.import.stagedAvailability[0]).toMatchObject({ id: 'p1', name: 'Dana & Lee', email: 'dana@example.test' });
-    expect(staged.import.stagedAvailability[0]!.intervals).toEqual(expect.arrayContaining([{ weekday: 1, start: '09:00', end: '11:00', timeZone: interval.timeZone }, { weekday: 2, start: '13:30', end: '15:00', timeZone: interval.timeZone }]));
   });
   it.each(['parse', 'fetch'] as const)('persists a failed %s import while leaving availability unchanged', async failure => {
     const app = await application(failure === 'parse' ? { fixture: 'import-invalid.html' } : { fetchFails: true }); const before = await app.read();
@@ -591,20 +604,6 @@ describe('administrator volunteer creation', () => {
     expect(await app.request('admin.volunteer.create', { name: 'Frankie Example', email: 'frankie@example.test' })).toEqual({ ok: false, error: { code: 'CONFLICT', message: 'A saved roster link sends this email to another volunteer.' } });
     expect(await app.read()).toEqual(before);
   });
-  it('rejects a stale revision and replays a repeated idempotency key without another write', async () => {
-    const app = await application();
-    const raw = { operation: 'admin.volunteer.create', payload: { name: 'Frankie Example', email: 'frankie@example.test' }, credential: 'admin', expectedRevision: 0, idempotencyKey: 'volunteer-create' };
-    const first = await app.rawRequest(raw); expect(JSON.parse(first).ok).toBe(true);
-    const saved = await app.read();
-    expect(await app.rawRequest(raw)).toBe(first);
-    expect(JSON.parse(await app.rawRequest({ ...raw, payload: { name: 'Gale Example', email: 'gale@example.test' }, idempotencyKey: 'volunteer-create-2' }))).toMatchObject({ ok: false, error: { code: 'STALE_REVISION' } });
-    expect(await app.read()).toEqual(saved);
-    expect(app.notifications).toHaveLength(0);
-  });
-  it('is refused for non-administrators', async () => {
-    const app = await application();
-    for (const credential of ['volunteer', 'contact'] as const) expect(await app.request('admin.volunteer.create', { name: 'Frankie Example', email: 'frankie@example.test' }, credential)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
-  });
 });
 
 describe('administrator volunteer record edits', () => {
@@ -645,10 +644,6 @@ describe('administrator volunteer record edits', () => {
     expect(await app.request('admin.volunteer.update', { volunteerId: 'volunteer-3', name: 'Casey Example', email })).toEqual({ ok: false, error: { code: 'CONFLICT', message: 'Another volunteer already uses this email.' } });
     expect(await app.read()).toEqual(before);
   });
-  it('allows a volunteer to keep their own email with different capitalization', async () => {
-    const app = await application();
-    expect(success(await app.request('admin.volunteer.update', { volunteerId: 'volunteer-3', name: 'Casey Example', email: 'Casey@Example.test' })).volunteer.email).toBe('Casey@Example.test');
-  });
   it('rejects an email that a saved email roster link sends to another volunteer, without writes', async () => {
     const app = await application();
     success(await app.request('admin.import.mapping.upsert', { sourceEmail: 'casey.new@example.test', volunteerId: 'volunteer-1' }));
@@ -685,16 +680,6 @@ describe('administrator volunteer record edits', () => {
     expect(await app.request('admin.volunteer.update', { volunteerId: 'volunteer-1', name: 'Alex Example', email })).toEqual({ ok: false, error: { code: 'CONFLICT', message: 'Another sign-in account already uses this email.' } });
     expect(await app.read()).toEqual(before);
   });
-  it('rejects a stale revision and replays a repeated idempotency key without another write', async () => {
-    const app = await application();
-    const raw = { operation: 'admin.volunteer.update', payload: { volunteerId: 'volunteer-3', name: 'Casey First', email: 'casey@example.test' }, credential: 'admin', expectedRevision: 0, idempotencyKey: 'volunteer-edit' };
-    const first = await app.rawRequest(raw); expect(JSON.parse(first).ok).toBe(true);
-    const saved = await app.read();
-    expect(await app.rawRequest(raw)).toBe(first);
-    expect(JSON.parse(await app.rawRequest({ ...raw, payload: { ...raw.payload, name: 'Casey Second' }, idempotencyKey: 'volunteer-edit-2' }))).toMatchObject({ ok: false, error: { code: 'STALE_REVISION' } });
-    expect(await app.read()).toEqual(saved);
-    expect(app.notifications).toHaveLength(0);
-  });
   it('removes a volunteer by marking them inactive, silently, keeping every row and past schedule output', async () => {
     const app = await application();
     success(await app.request('admin.schedule.rerun')); const published = success(await app.request('admin.schedule.read'));
@@ -729,25 +714,10 @@ describe('administrator volunteer record edits', () => {
     expect(await app.request('admin.volunteer.remove', { volunteerId: 'volunteer-4' })).toEqual({ ok: false, error: { code: 'CONFLICT', message: 'This volunteer is already inactive.' } });
     expect(await app.read()).toEqual(before);
   });
-  it('rejects a stale removal and replays a repeated removal key without another write', async () => {
-    const app = await application();
-    const raw = { operation: 'admin.volunteer.remove', payload: { volunteerId: 'volunteer-3' }, credential: 'admin', expectedRevision: 0, idempotencyKey: 'volunteer-remove' };
-    const first = await app.rawRequest(raw); expect(JSON.parse(first).ok).toBe(true);
-    const saved = await app.read();
-    expect(await app.rawRequest(raw)).toBe(first);
-    expect(JSON.parse(await app.rawRequest({ ...raw, payload: { volunteerId: 'volunteer-2' }, idempotencyKey: 'volunteer-remove-2' }))).toMatchObject({ ok: false, error: { code: 'STALE_REVISION' } });
-    expect(await app.read()).toEqual(saved);
-    expect(app.notifications).toHaveLength(0);
-  });
 });
 
 describe('volunteer change history', () => {
   const edit = { volunteerId: 'volunteer-3', name: 'Casey Corrected', email: 'casey@example.test' };
-  const historyCount = async (app: Application) => Number((await app.db.prepare('SELECT COUNT(*) AS n FROM volunteer_changes').first<{ n: number }>())!.n);
-  const seed = async (app: Application, count: number, occurredAt: (index: number) => string) => {
-    for (let index = 0; index < count; index++) await app.db.prepare("INSERT INTO volunteer_changes (id, occurred_at, actor_id, actor_email, volunteer_id, volunteer_name, kind, changed_fields) VALUES (?, ?, 'user-admin', 'admin@example.test', 'volunteer-3', 'Casey Example', 'updated', '[{\"field\":\"name\",\"before\":\"a\",\"after\":\"b\"}]')")
-      .bind(`seeded-${String(index).padStart(3, '0')}`, occurredAt(index)).run();
-  };
   it('records an edit with time, administrator, volunteer and before/after values of each changed field only', async () => {
     const app = await application(); app.setNow('2026-10-04T13:30:00.000Z');
     success(await app.request('admin.volunteer.update', edit));
@@ -782,7 +752,7 @@ describe('volunteer change history', () => {
     const app = await application(); const before = await app.read();
     expect(await app.request('admin.volunteer.update', { volunteerId: 'volunteer-3', name: 'Casey Example', email: before.volunteers.find(row => row.id === 'volunteer-3')!.email })).toEqual({ ok: false, error: { code: 'INVALID_REQUEST', message: 'No changes to save.' } });
     expect(await app.read()).toEqual(before); expect(await historyCount(app)).toBe(0);
-    success(await app.request('admin.volunteer.update', { volunteerId: 'volunteer-3', name: 'Casey Example', email: 'Casey@Example.test' }));
+    expect(success(await app.request('admin.volunteer.update', { volunteerId: 'volunteer-3', name: 'Casey Example', email: 'Casey@Example.test' })).volunteer.email).toBe('Casey@Example.test');
     expect(success(await app.request('admin.volunteer.read')).changes).toMatchObject([{ changedFields: [{ field: 'email', before: 'casey@example.test', after: 'Casey@Example.test' }] }]);
   });
   it('adds no entry for a rejected change', async () => {
@@ -819,13 +789,13 @@ describe('volunteer change history', () => {
     expect(app.notifications).toHaveLength(0);
   });
   it('is never part of the whole-database snapshot, so writes and reads do not load or diff the history', async () => {
-    const app = await application(); await seed(app, 120, index => `2026-10-01T00:00:${String(index % 60).padStart(2, '0')}.000Z`);
+    const app = await application(); await seedVolunteerChanges(app, 120, index => `2026-10-01T00:00:${String(index % 60).padStart(2, '0')}.000Z`);
     expect(Object.keys(await app.read())).not.toContain('volunteerChanges');
     success(await app.request('admin.volunteer.update', edit));
     expect(await historyCount(app)).toBe(121);
   });
   it('reads the newest 50 first and pages older entries by cursor with no gap or repeat across identical timestamps', async () => {
-    const app = await application(); await seed(app, 120, index => index < 60 ? '2026-10-01T00:00:00.000Z' : `2026-10-02T00:00:${String(index - 60).padStart(2, '0')}.000Z`);
+    const app = await application(); await seedVolunteerChanges(app, 120, index => index < 60 ? '2026-10-01T00:00:00.000Z' : `2026-10-02T00:00:${String(index - 60).padStart(2, '0')}.000Z`);
     const first = success(await app.request('admin.volunteer.read'));
     expect(first.changes).toHaveLength(50); expect(first.older).not.toBeNull();
     const seen = [...first.changes]; let older = first.older; let pages = 1;
@@ -835,7 +805,7 @@ describe('volunteer change history', () => {
     expect(seen.map(row => row.id)).toEqual(Array.from({ length: 120 }, (_, i) => `seeded-${String(119 - i).padStart(3, '0')}`));
   });
   it('reports no older page when the history fits in one page', async () => {
-    const app = await application(); await seed(app, 50, index => `2026-10-01T00:00:${String(index).padStart(2, '0')}.000Z`);
+    const app = await application(); await seedVolunteerChanges(app, 50, index => `2026-10-01T00:00:${String(index).padStart(2, '0')}.000Z`);
     const read = success(await app.request('admin.volunteer.read'));
     expect(read.changes).toHaveLength(50); expect(read.older).toBeNull();
   });

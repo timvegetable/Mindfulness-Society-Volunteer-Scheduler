@@ -2,7 +2,8 @@ import { SynchronizationJobs } from '../../synchronizationJobs';
 import { freshness, synchronizationView } from '../../synchronization';
 import { Effect, Option, Schema } from 'effect';
 import { whenIsGoodSource } from '../../config';
-import { payloadSchemas, type Operation } from '../../../shared/api/schemas';
+import { payloadSchemas } from '../../../shared/api/schemas';
+import type { Operation } from '../../../shared/api/schemas';
 import { computeInsights } from '../../../shared/domain/insights';
 import { canUseCenter } from '../policies';
 import { dashboard, updateRecurring, createException, cancelAssignment } from './volunteer';
@@ -11,7 +12,8 @@ import { readCandidates, updateCandidate, confirmCandidate } from './candidates'
 import { previewImport, promoteImport, upsertMapping } from './imports';
 import { disableCalendarSubscription, enableCalendarSubscription, readCalendarSubscription, resetCalendarSubscription } from './calendar';
 import { createVolunteer, readVolunteerChanges, removeVolunteer, updateVolunteerDetails } from './volunteers';
-import { scheduleView, type HandlerContext } from './context';
+import { scheduleView } from './context';
+import type { HandlerContext } from './context';
 
 export function handleOperation(operation: Operation, payload: unknown, ctx: HandlerContext) {
   // The dispatcher already validated this payload. Decode here to narrow each branch's type.
@@ -20,7 +22,8 @@ export function handleOperation(operation: Operation, payload: unknown, ctx: Han
     case 'admin.sync.read': return Effect.gen(function* () {
       const jobs = yield* Effect.serviceOption(SynchronizationJobs);
       const job = Option.isSome(jobs) ? yield* Effect.promise(() => jobs.value.latest()) : undefined;
-      return { ...synchronizationView(ctx.state), ...(job !== undefined ? { job } : {}) };
+      const view = synchronizationView(ctx.state);
+      return job === undefined ? view : { ...view, job };
     });
     case 'admin.sync.now': throw new Error('Synchronization is dispatched through its shared workflow.');
     case 'session.me': return Effect.succeed({ user: ctx.user, centers: ctx.state.centers.filter((center) => canUseCenter(ctx.user, center.id)) });

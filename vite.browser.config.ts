@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig, mergeConfig, type Connect } from 'vite';
+import { defineConfig, mergeConfig } from 'vite';
+import type { Connect } from 'vite';
 import base from './vite.config.ts';
 
 const routes: Record<string, string> = {
@@ -10,7 +11,7 @@ function installRoutes(server: { middlewares: Connect.Server }) {
   server.middlewares.use((request, _response, next) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const entry = routes[url.pathname];
-    if (entry) request.url = entry + url.search;
+    if (entry) {request.url = entry + url.search;}
     next();
   });
 }

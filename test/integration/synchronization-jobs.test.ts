@@ -3,28 +3,30 @@ import { applySql } from '../helpers/database';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
 import { dispatchResponse } from '../../src/worker/api/dispatch';
-import { testConfig } from '../../src/worker/config';
-import { makeSynchronizationJobs, SynchronizationJobs, type SyncMessage } from '../../src/worker/synchronizationJobs';
+import { testConfig } from '../helpers/application';
+import { makeSynchronizationJobs, SynchronizationJobs } from '../../src/worker/synchronizationJobs';
+import type { SyncMessage } from '../../src/worker/synchronizationJobs';
 import { readJob, saveStage } from '../../src/worker/repositories/synchronizationJobs';
-import { createApplication, type Application } from '../helpers/application';
+import { createApplication } from '../helpers/application';
+import type { Application } from '../helpers/application';
 
-const apps: Application[] = [];
+const apps: Array<Application> = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.dispose())); });
 const source = (start = '10:00') => JSON.stringify({ participants: [{ id: 'alex-source', name: 'Alex', email: 'alex@example.test', availability: [[1, start, '12:00']] }] });
 async function runtime() {
   const app = await createApplication(); apps.push(app);
-  const messages: SyncMessage[] = [];
+  const messages: Array<SyncMessage> = [];
   let html = source(), now = new Date('2026-10-04T12:00:00.000Z'), transportFails = false;
-  const queue = { send: async (message: SyncMessage) => { if (transportFails) throw new Error('Synthetic delivery failure'); messages.push(message); } };
+  const queue = { send: async (message: SyncMessage) => { if (transportFails) {throw new Error('Synthetic delivery failure');} messages.push(message); } };
   const jobs = makeSynchronizationJobs({ db: app.db, config: testConfig, queue, now: () => now, fetchSource: async () => html });
   let sequence = 0;
   async function request(operation = 'admin.sync.now', credential = 'admin', key = `intent-${++sequence}`) {
     const body = await Effect.runPromise(dispatchResponse({ operation, credential, payload: {}, expectedRevision: (await app.read()).dataRevision,
       idempotencyKey: key }, testConfig).pipe(Effect.provide(app.layer), Effect.provideService(SynchronizationJobs, jobs)));
-    return JSON.parse(body);
+    return JSON.parse(body) as { ok: boolean; data?: { job?: { id: string; state: string }; status?: { outcome: string } }; error?: { code: string; message: string } };
   }
-  async function drain() { for (let n = 0; messages.length; n++) { if (n > 30) throw new Error('Queue did not settle'); await jobs.consume(messages.shift()!); } }
-  async function until(phase: string) { while (messages[0]?.phase !== phase) { if (!messages.length) throw new Error('Missing stage'); await jobs.consume(messages.shift()!); } }
+  async function drain() { for (let n = 0; messages.length; n++) { if (n > 30) {throw new Error('Queue did not settle');} await jobs.consume(messages.shift()!); } }
+  async function until(phase: string) { while (messages[0]?.phase !== phase) { if (!messages.length) {throw new Error('Missing stage');} await jobs.consume(messages.shift()!); } }
   return { app, jobs, messages, request, drain, until, setHtml: (value: string) => { html = value; }, setNow: (value: string) => { now = new Date(value); app.setNow(value); }, setTransportFails: (value: boolean) => { transportFails = value; } };
 }
 
@@ -186,7 +188,7 @@ describe('durable queued synchronization through authenticated API and real loca
     await r.request(); await r.jobs.consume(r.messages.shift()!);
     const rows = await r.app.db.prepare("SELECT body FROM synchronization_artifacts WHERE kind='source' ORDER BY part").all<{ body: string }>();
     expect(rows.results.map(row => row.body).join('')).toBe(snapshot);
-    expect(rows.results.every(row => row.body.length <= 16384)).toBe(true);
+    expect(rows.results.every(row => row.body.length <= 16_384)).toBe(true);
     await r.drain(); expect((await r.app.read()).imports).toHaveLength(1);
   });
 

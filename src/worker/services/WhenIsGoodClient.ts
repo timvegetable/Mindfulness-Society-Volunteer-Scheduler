@@ -1,6 +1,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { AppError } from '../../shared/api/errors';
-import { readBoundedText, type Fetch } from './http';
+import { readBoundedText } from './http';
+import type { Fetch } from './http';
 
 export class WhenIsGoodClient extends Context.Service<WhenIsGoodClient, {
   readonly fetchResults: (resultId: string) => Effect.Effect<string, AppError>;
@@ -11,9 +12,9 @@ export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 /** Shared transport for the Effect adapter and the thin Queue consumer. */
 export async function fetchWhenIsGoodResults(config: { endpoint: string; fetch: Fetch }, resultId: string, signal?: AbortSignal): Promise<string> {
   const fetcher = config.fetch;
-  if (!config.endpoint.includes('{resultId}')) throw new Error('Import endpoint is not configured');
+  if (!config.endpoint.includes('{resultId}')) {throw new Error('Import endpoint is not configured');}
   const url = new URL(config.endpoint.replaceAll('{resultId}', encodeURIComponent(resultId)));
-  if (url.protocol !== 'https:') throw new Error('Import endpoint must use HTTPS');
+  if (url.protocol !== 'https:') {throw new Error('Import endpoint must use HTTPS');}
   const response = await fetcher(url.toString(), { signal, headers: { Accept: 'text/html,application/json' } });
   if (!response.ok) {
     await response.body?.cancel();

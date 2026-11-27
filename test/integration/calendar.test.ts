@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import worker from '../../src/worker';
 import type { Bindings } from '../../src/worker/runtime/live';
-import { createApplication, addPublishedFixture, type Application } from '../helpers/application';
+import { createApplication, addPublishedFixture } from '../helpers/application';
+import type { Application } from '../helpers/application';
 
-const apps: Application[] = [];
+const apps: Array<Application> = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.dispose())); });
 
 async function setup() {
@@ -21,8 +22,9 @@ async function setup() {
   let sequence = 0;
   async function call(operation: string, actor = 'volunteer') {
     const { dataRevision } = await app.read();
-    const raw = { operation, payload: {}, credential: actor,
-      ...(operation.endsWith('.read') ? {} : { expectedRevision: dataRevision, idempotencyKey: `calendar-${++sequence}` }) };
+    const raw = operation.endsWith('.read')
+      ? { operation, payload: {}, credential: actor }
+      : { operation, payload: {}, credential: actor, expectedRevision: dataRevision, idempotencyKey: `calendar-${++sequence}` };
     return JSON.parse(await app.rawRequest(raw)) as { ok: boolean; data?: Record<string, unknown>; error?: { code: string } };
   }
   const fetchFeed = (token: string, method = 'GET') => worker.fetch(new Request(`https://scheduler.test/calendar/${token}.ics`, { method }), env);
@@ -80,13 +82,17 @@ describe('personal calendar subscription', () => {
     expect(await app.request('volunteer.dashboard', {}, 'volunteer')).toMatchObject({ ok: true, data: { calendarEnabled: false } });
     const revoked = await fetchFeed(token);
     expect(revoked.status).toBe(404);
-    expect(await revoked.text()).not.toContain('North Example Center');
+    const revokedBody = await revoked.text();
+    expect(revokedBody).not.toContain('North Center');
+    expect(revokedBody).not.toContain('BEGIN:VEVENT');
 
     await call('volunteer.calendar.enable');
     const secondToken = String((await call('volunteer.calendar.read')).data?.token);
     await app.db.prepare("UPDATE users SET active=0 WHERE id='user-volunteer'").run();
     const inactive = await fetchFeed(secondToken);
     expect(inactive.status).toBe(404);
-    expect(await inactive.text()).not.toContain('North Example Center');
+    const inactiveBody = await inactive.text();
+    expect(inactiveBody).not.toContain('North Center');
+    expect(inactiveBody).not.toContain('BEGIN:VEVENT');
   });
 });

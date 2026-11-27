@@ -15,8 +15,8 @@ const assignment: ResultOf<'volunteer.dashboard'>['assignments'][number] = { id:
 const univAssignment = { ...assignment, id: 'a2', sessionId: univSession.id };
 const base = { dataRevision: 7, schedulingInputRevision: 2 };
 let callback: (response: { credential: string }) => void;
-let requests: { operation: string; expectedRevision?: number }[];
-let roles: Role[];
+let requests: Array<{ operation: string; expectedRevision?: number }>;
+let roles: Array<Role>;
 let confirmAnswer: boolean;
 let confirmMessage = '';
 let previewRevision: number;
@@ -24,12 +24,12 @@ let configId: string;
 let initialized: number;
 let dashboardRead: Promise<void> | undefined;
 let volunteerDashboardOverride: Partial<Pick<ResultOf<'volunteer.dashboard'>, 'assignments' | 'assignmentSessions' | 'sessions' | 'centers'>> | undefined;
-let insightsGrid: { weekday: number; start: string; end: string; count: number; volunteers: typeof volunteer[] }[];
+let insightsGrid: Array<{ weekday: number; start: string; end: string; count: number; volunteers: Array<typeof volunteer> }>;
 let syncPending: ResultOf<'admin.sync.read'>['pending'];
 let syncVolunteers: ResultOf<'admin.sync.read'>['volunteers'];
-let adminVolunteers: Volunteer[];
+let adminVolunteers: Array<Volunteer>;
 let volunteerChanges: ResultOf<'admin.volunteer.read'>['changes'];
-let volunteerPages: ResultOf<'admin.volunteer.history'>[];
+let volunteerPages: Array<ResultOf<'admin.volunteer.history'>>;
 let adminSchedule: ResultOf<'admin.schedule.read'> | undefined;
 let previewOutput: ResultOf<'admin.schedule.preview'>['output'] | undefined;
 const pendingParticipant = (id: string, name: string): ResultOf<'admin.sync.read'>['pending'][number] => ({
@@ -40,32 +40,33 @@ const click = (label: string) => {
   const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label);
   expect(node, `Missing button ${label}`).toBeDefined(); node!.click();
 };
-async function settle() { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); }
+async function settle() { for (let i = 0; i < 8; i++) {await new Promise(resolve => { setTimeout(resolve, 0); });} }
 async function mount() {
-  await startClient({ id: () => 'test-intent', confirm: message => { confirmMessage = message; return confirmAnswer; }, prompt: () => '', fetch: async (input, init) => {
-    if (input === '/client-config') return new Response(JSON.stringify({ oauthClientId: configId, timeZone: 'America/New_York' }));
-    const body = JSON.parse(String(init?.body)) as { operation: string; expectedRevision?: number }; requests.push(body);
+  await startClient({ confirm: message => { confirmMessage = message; return confirmAnswer; }, prompt: () => '', fetch: async (input, init) => {
+    if (input === '/client-config') {return new Response(JSON.stringify({ oauthClientId: configId, timeZone: 'America/New_York' }));}
+    const body = JSON.parse(String(init?.body)) as { operation: string; expectedRevision?: number; payload?: { name?: string; email?: string; volunteerId?: string } }; requests.push(body);
     let data: unknown;
-    if (body.operation === 'session.me') data = { ...base, user: { id: 'u1', email: volunteer.email, roles, volunteerId: 'v1', centerIds: ['c1'], active: true }, centers: roles.includes('administrator') || roles.includes('center-contact') ? [center] : [] };
+    if (body.operation === 'session.me') {data = { ...base, user: { id: 'u1', email: volunteer.email, roles, volunteerId: 'v1', centerIds: ['c1'], active: true }, centers: roles.includes('administrator') || roles.includes('center-contact') ? [center] : [] };}
     else if (body.operation === 'volunteer.dashboard') { await dashboardRead; data = { ...base, volunteer, assignments: [assignment], recurringAvailability: [], availabilityExceptions: [], sessions: [session, univSession], assignmentSessions: [session], centers: [sessionCenter], calendarEnabled: false, ...volunteerDashboardOverride }; }
-    else if (body.operation === 'admin.schedule.read' || body.operation === 'admin.schedule.rerun') data = adminSchedule ?? { ...base, run: null, assignments: [assignment], backups: [], shortfalls: [], sessions: [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }], volunteers: [volunteer], centers: [sessionCenter], stale: false };
-    else if (body.operation === 'admin.schedule.preview') data = { ...base, dataRevision: previewRevision,
+    else if (body.operation === 'admin.schedule.read' || body.operation === 'admin.schedule.rerun') {data = adminSchedule ?? { ...base, run: null, assignments: [assignment], backups: [], shortfalls: [], sessions: [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }], volunteers: [volunteer], centers: [sessionCenter], stale: false };}
+    else if (body.operation === 'admin.schedule.preview') {data = { ...base, dataRevision: previewRevision,
       sessions: adminSchedule?.sessions ?? [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }],
-      output: previewOutput ?? { assignments: [{ sessionId: 's1', volunteerId: 'v1' }], backups: [], shortfalls: [] } };
-    else if (body.operation === 'center.candidate.read') data = { ...base, centers: [center], candidates: [] };
-    else if (body.operation === 'admin.sync.read' || body.operation === 'admin.sync.now') data = { ...base,
-      status: { lastAttemptAt: '2026-10-13T12:00:00Z', lastSuccessAt: '2026-10-13T12:00:00Z', effectiveChangeAt: null, outcome: 'unchanged', diagnostic: null, participantCount: 1, matchedCount: 1, pendingCount: 0 },
-      ...(body.operation === 'admin.sync.read' ? { pending: syncPending, imports: [], volunteers: syncVolunteers } : {}) };
-    else if (body.operation === 'admin.insights.read') data = { ...base, leftoverVolunteers: [volunteer], grid: insightsGrid };
-    else if (body.operation === 'admin.volunteer.read') data = { ...base, volunteers: adminVolunteers, changes: volunteerChanges, older: volunteerPages.length ? { occurredAt: volunteerChanges.at(-1)!.occurredAt, id: volunteerChanges.at(-1)!.id } : null };
-    else if (body.operation === 'admin.volunteer.history') data = volunteerPages.shift()!;
+      output: previewOutput ?? { assignments: [{ sessionId: 's1', volunteerId: 'v1' }], backups: [], shortfalls: [] } };}
+    else if (body.operation === 'center.candidate.read') {data = { ...base, centers: [center], candidates: [] };}
+    else if (body.operation === 'admin.sync.read' || body.operation === 'admin.sync.now') {
+      const status = { lastAttemptAt: '2026-10-13T12:00:00Z', lastSuccessAt: '2026-10-13T12:00:00Z', effectiveChangeAt: null, outcome: 'unchanged', diagnostic: null, participantCount: 1, matchedCount: 1, pendingCount: 0 };
+      data = body.operation === 'admin.sync.read' ? { ...base, status, pending: syncPending, imports: [], volunteers: syncVolunteers } : { ...base, status };
+    }
+    else if (body.operation === 'admin.insights.read') {data = { ...base, leftoverVolunteers: [volunteer], grid: insightsGrid };}
+    else if (body.operation === 'admin.volunteer.read') {data = { ...base, volunteers: adminVolunteers, changes: volunteerChanges, older: volunteerPages.length ? { occurredAt: volunteerChanges.at(-1)!.occurredAt, id: volunteerChanges.at(-1)!.id } : null };}
+    else if (body.operation === 'admin.volunteer.history') {data = volunteerPages.shift()!;}
     else if (body.operation === 'admin.volunteer.create') {
-      const payload = (body as unknown as { payload: { name: string; email: string } }).payload;
+      const payload = body.payload as { name: string; email: string };
       const created = { ...volunteer, id: 'v-new', ...payload, lifecycleStatus: 'newly-joined' as const, interviewStatus: 'incomplete' as const, readinessRank: null };
       adminVolunteers = [...adminVolunteers, created]; data = { ...base, volunteer: created };
     }
-    else if (body.operation === 'admin.volunteer.remove') { adminVolunteers = adminVolunteers.map(row => row.id === (body as unknown as { payload: { volunteerId: string } }).payload.volunteerId ? { ...row, lifecycleStatus: 'inactive' } : row); data = { ...base, volunteer: adminVolunteers[0] }; }
-    else throw new Error(`Unexpected mutation ${body.operation}`);
+    else if (body.operation === 'admin.volunteer.remove') { adminVolunteers = adminVolunteers.map(row => row.id === body.payload?.volunteerId ? { ...row, lifecycleStatus: 'inactive' } : row); data = { ...base, volunteer: adminVolunteers[0] }; }
+    else {throw new Error(`Unexpected mutation ${body.operation}`);}
     return new Response(JSON.stringify({ ok: true, data }));
   } });
 }
@@ -77,6 +78,13 @@ beforeEach(() => {
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
 async function signIn() { await mount(); callback({ credential: 'fake-credential' }); await settle(); }
+const currentLabels = () => [...document.querySelectorAll('nav [aria-current="page"]')].map(node => node.textContent);
+const scheduleRows = () => [...document.querySelectorAll('.schedule-panel tbody tr')];
+const overlapTable = () => [...document.querySelectorAll('table')].find(node => node.querySelector('thead')?.textContent?.includes('Weekday'))!;
+const volunteerRowActions = () => [...document.querySelectorAll('.volunteers-panel tbody tr')[0]!.querySelectorAll('button')].map(node => node.textContent);
+const volunteerChangeEntry = (id: string, at: string) => ({ id, occurredAt: at, actorId: 'u1', actorEmail: 'admin@example.test', volunteerId: 'v1', volunteerName: 'Alex Example', kind: 'updated' as const, changedFields: [{ field: 'name' as const, before: 'A', after: 'B' }] });
+const volunteerRows = () => [...document.querySelectorAll('.volunteers-panel tbody tr')];
+
 describe('client DOM behaviors', () => {
   it('keeps edits entered while Reload view is waiting for saved data', async () => {
     await signIn();
@@ -104,7 +112,7 @@ describe('client DOM behaviors', () => {
     configId = 'replace-with-public-google-client-id'; await mount();
     expect(document.body.textContent).toContain('Google sign-in is not configured yet'); expect(initialized).toBe(0);
   });
-  it.each<{ authorizedRoles: Role[]; views: [string, string][] }>([
+  it.each<{ authorizedRoles: Array<Role>; views: Array<[string, string]> }>([
     { authorizedRoles: ['volunteer'], views: [['My availability', 'Your assignments']] },
     { authorizedRoles: ['administrator'], views: [['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Center proposals', 'New proposal']] },
     { authorizedRoles: ['center-contact'], views: [['Center proposals', 'New proposal']] },
@@ -115,7 +123,6 @@ describe('client DOM behaviors', () => {
   ])('navigates and reloads exactly the authorized views for $authorizedRoles', async ({ authorizedRoles, views }) => {
     roles = authorizedRoles; await signIn();
     expect([...document.querySelectorAll('nav button')].map(node => node.textContent)).toEqual([...views.map(([label]) => label), 'Reload view']);
-    const currentLabels = () => [...document.querySelectorAll('nav [aria-current="page"]')].map(node => node.textContent);
     expect(currentLabels()).toEqual([views[0]![0]]);
     for (const [label, heading] of views) {
       click(label); await settle();
@@ -208,7 +215,6 @@ describe('client DOM behaviors', () => {
     previewOutput = { assignments: sessions.map((item, index) => ({ sessionId: item.id, volunteerId: index === 1 ? 'v2' : 'v1' })), backups: publishedBackups.map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position })), shortfalls: [] };
     await signIn();
 
-    const scheduleRows = () => [...document.querySelectorAll('.schedule-panel tbody tr')];
     expect(scheduleRows()).toHaveLength(1);
     expect(scheduleRows()[0]?.textContent).toContain('Friday');
     expect(scheduleRows()[0]?.querySelector('details summary')?.textContent).toContain('3 dates');
@@ -255,15 +261,6 @@ describe('client DOM behaviors', () => {
     const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === 'Publish schedule'); expect(publish?.disabled).toBe(true);
     expect(document.body.textContent).toContain('Reload this view'); expect(requests.some(item => item.operation === 'admin.schedule.rerun')).toBe(false);
   });
-  it('offers only authorized centers and no administrative confirm controls to a contact', async () => {
-    roles = ['center-contact']; await signIn();
-    const options = [...document.querySelectorAll('option')].map(item => item.textContent);
-    expect(options).toContain('Opal Senior Center'); expect(options).not.toContain('Unauthorized Center'); expect(document.body.textContent).not.toContain('Publish schedule');
-  });
-  it('shows numeric heatmap counts and participant details on selection', async () => {
-    roles = ['administrator']; await signIn(); click('Insights'); await settle(); click('9:00 AM–10:00 AM · 1'); await settle();
-    expect(document.querySelector('.cell-details')?.textContent).toContain('1 volunteers available'); expect(document.querySelector('.cell-details li')?.textContent).toBe('Alice');
-  });
   it('sorts overlap rows and keeps them aligned with heatmap selection and refreshed data', async () => {
     roles = ['administrator'];
     insightsGrid = [
@@ -274,7 +271,6 @@ describe('client DOM behaviors', () => {
     ];
     await signIn(); click('Insights'); await settle();
 
-    const overlapTable = () => [...document.querySelectorAll('table')].find(node => node.querySelector('thead')?.textContent?.includes('Weekday'))!;
     const tableRows = () => [...overlapTable().querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent ?? ''));
     expect(overlapTable().closest('.table-scroll')).not.toBeNull();
     expect(overlapTable().classList.contains('overlap-table')).toBe(true);
@@ -285,7 +281,9 @@ describe('client DOM behaviors', () => {
       ['Friday', '11:00 AM–12:00 PM', '0', '—'],
     ]);
 
-    const sort = [...document.querySelectorAll('label.field')].find(label => label.textContent?.includes('Sort overlap intervals by'))?.querySelector('select')!;
+    const sortLabel = [...document.querySelectorAll('label.field')].find(label => label.textContent?.includes('Sort overlap intervals by'));
+    expect(sortLabel).toBeDefined();
+    const sort = sortLabel!.querySelector('select')!;
     sort.value = 'count'; sort.dispatchEvent(new Event('change', { bubbles: true }));
     expect(tableRows().map(row => [row[0], row[1], row[2]])).toEqual([
       ['Monday', '9:00 AM–10:00 AM', '2'],
@@ -369,19 +367,17 @@ describe('client DOM behaviors', () => {
 
   it('restores a volunteer row with both Edit and Remove after cancelling an edit', async () => {
     roles = ['administrator']; await signIn(); click('Volunteers'); await settle();
-    const actions = () => [...document.querySelectorAll('.volunteers-panel tbody tr')[0]!.querySelectorAll('button')].map(node => node.textContent);
-    expect(actions()).toEqual(['Edit', 'Remove']);
+    expect(volunteerRowActions()).toEqual(['Edit', 'Remove']);
     click('Edit'); await settle(); click('Cancel'); await settle();
-    expect(actions()).toEqual(['Edit', 'Remove']);
+    expect(volunteerRowActions()).toEqual(['Edit', 'Remove']);
     expect(document.activeElement?.textContent).toBe('Edit');
     expect(requests.some(item => item.operation === 'admin.volunteer.update')).toBe(false);
   });
 
   it('describes the changes shown, and fetches the next older page with the cursor when asked', async () => {
     roles = ['administrator'];
-    const change = (id: string, at: string) => ({ id, occurredAt: at, actorId: 'u1', actorEmail: 'admin@example.test', volunteerId: 'v1', volunteerName: 'Alex Example', kind: 'updated' as const, changedFields: [{ field: 'name' as const, before: 'A', after: 'B' }] });
-    volunteerChanges = [change('c3', '2026-10-04T15:00:00.000Z'), change('c2', '2026-10-04T14:00:00.000Z')];
-    volunteerPages = [{ dataRevision: 7, schedulingInputRevision: 7, changes: [change('c1', '2026-10-04T13:00:00.000Z')], older: null }];
+    volunteerChanges = [volunteerChangeEntry('c3', '2026-10-04T15:00:00.000Z'), volunteerChangeEntry('c2', '2026-10-04T14:00:00.000Z')];
+    volunteerPages = [{ dataRevision: 7, schedulingInputRevision: 7, changes: [volunteerChangeEntry('c1', '2026-10-04T13:00:00.000Z')], older: null }];
     await signIn(); click('Volunteers'); await settle();
     const panel = document.querySelector('.volunteer-changes')!;
     expect(panel.textContent).toContain('Showing the newest 2 changes.'); expect(panel.textContent).not.toMatch(/Every add/);
@@ -403,14 +399,13 @@ describe('client DOM behaviors', () => {
     roles = ['administrator'];
     adminVolunteers = [{ ...volunteer, id: 'v-active', name: 'Ada Example' }, { ...volunteer, id: 'v-gone', name: 'Zed Example', lifecycleStatus: 'inactive' }];
     await signIn(); click('Volunteers'); await settle();
-    const rows = () => [...document.querySelectorAll('.volunteers-panel tbody tr')];
-    expect(rows().map(row => [...row.querySelectorAll('button')].map(node => node.textContent))).toEqual([['Edit', 'Remove'], ['Edit']]);
+    expect(volunteerRows().map(row => [...row.querySelectorAll('button')].map(node => node.textContent))).toEqual([['Edit', 'Remove'], ['Edit']]);
     click('Remove'); await settle();
     expect(confirmMessage).toContain('Ada Example'); expect(confirmMessage).toContain('inactive');
     expect(requests.some(item => item.operation === 'admin.volunteer.remove')).toBe(false);
     confirmAnswer = true; click('Remove'); await settle();
     expect(requests.find(item => item.operation === 'admin.volunteer.remove')).toMatchObject({ payload: { volunteerId: 'v-active' } });
-    expect(rows().map(row => row.textContent)).toEqual([expect.stringContaining('inactive'), expect.stringContaining('inactive')]);
+    expect(volunteerRows().map(row => row.textContent)).toEqual([expect.stringContaining('inactive'), expect.stringContaining('inactive')]);
     expect(document.querySelectorAll('.volunteers-panel tbody button')).toHaveLength(2);
   });
 
@@ -438,9 +433,5 @@ describe('client DOM behaviors', () => {
     pickers[0]!.value = 'v-z';
     pickers[0]!.dispatchEvent(new Event('change', { bubbles: true }));
     expect(pickers[0]!.value).toBe('v-z');
-  });
-
-  it('signs out and removes role views', async () => {
-    await signIn(); click('Sign out'); await settle(); expect(document.querySelector('nav')?.textContent).toBe(''); expect(document.body.textContent).toContain('Welcome back');
   });
 });

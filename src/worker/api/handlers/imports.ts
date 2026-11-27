@@ -6,7 +6,8 @@ import { parseWhenIsGood, participantMatchesMappingIdentity, sameMappingIdentity
 import { WhenIsGoodClient } from '../../services/WhenIsGoodClient';
 import { IdGenerator } from '../../services/IdGenerator';
 import { AppError } from '../../../shared/api/errors';
-import { fail, type HandlerContext } from './context';
+import { fail } from './context';
+import type { HandlerContext } from './context';
 
 function latestStaged(ctx: HandlerContext, applicable: (run: ImportRun) => boolean) {
   return ctx.state.imports.map((run, index) => ({ run, index }))
@@ -25,7 +26,7 @@ export function previewImport(ctx: HandlerContext, resultsCode: string) {
     let contentHash = '';
     let diagnostic: string | null = null;
     let participants = null;
-    if (!fetched.ok) diagnostic = fetched.error;
+    if (!fetched.ok) {diagnostic = fetched.error;}
     else {
       contentHash = yield* Effect.tryPromise({
         try: async () => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fetched.html))))
@@ -33,14 +34,14 @@ export function previewImport(ctx: HandlerContext, resultsCode: string) {
         catch: () => new AppError('INTERNAL_ERROR', 'Could not hash import content.'),
       });
       const parsed = parseWhenIsGood(fetched.html, ctx.config.timeZone);
-      if (parsed.ok) participants = parsed.participants;
-      else diagnostic = parsed.error;
+      if (parsed.ok) {participants = parsed.participants;}
+      else {diagnostic = parsed.error;}
     }
     const staged = participants ? stageParticipants(participants, ctx.state.volunteers, ctx.state.importMappings) : { stagedAvailability: [], unmatched: [], matchedCount: 0 };
     const existing = latestStaged(ctx, (run) => run.resultId === resultsCode);
     // Reuse only the current representation for this code: promotion must target the preview just reviewed.
     if (existing && !diagnostic && existing.contentHash === contentHash
-      && JSON.stringify(existing.stagedAvailability) === JSON.stringify(staged.stagedAvailability)) return { import: existing };
+      && JSON.stringify(existing.stagedAvailability) === JSON.stringify(staged.stagedAvailability)) {return { import: existing };}
     const run: ImportRun = { id: yield* ids.next, source: 'whenIsGood', resultId: resultsCode, contentHash,
       status: diagnostic ? 'failed' : 'staged', actorId: ctx.user.id, startedAt: ctx.now.toISOString(),
       completedAt: ctx.now.toISOString(), participantCount: participants?.length ?? 0, ...staged, diagnostic };
@@ -52,17 +53,17 @@ export function previewImport(ctx: HandlerContext, resultsCode: string) {
 type MappingInput = Pick<ImportMapping, 'volunteerId'> & { sourceParticipantId?: string; sourceEmail?: string; sourceName?: string };
 export function upsertMapping(ctx: HandlerContext, input: MappingInput) {
   return Effect.gen(function* () {
-    if (!ctx.state.volunteers.some((row) => row.id === input.volunteerId)) return yield* fail('NOT_FOUND', 'Volunteer not found.');
+    if (!ctx.state.volunteers.some((row) => row.id === input.volunteerId)) {return yield* fail('NOT_FOUND', 'Volunteer not found.');}
     const synchronized = ctx.state.synchronizations[0];
     let identity = input;
     if (synchronized) {
       const targets = synchronized.participants.filter(row => participantMatchesMappingIdentity(row, input));
-      if (targets.length !== 1 || targets[0]?.identityStable === false) return yield* fail('CONFLICT', 'Select one participant with a stable source identity from the latest results.');
+      if (targets.length !== 1 || targets[0]?.identityStable === false) {return yield* fail('CONFLICT', 'Select one participant with a stable source identity from the latest results.');}
       identity = { ...input, sourceParticipantId: targets[0]!.id };
     }
     const ids = yield* IdGenerator;
     const existingMappings = ctx.state.importMappings.filter((row) => row.source === 'whenIsGood' && sameMappingIdentity(row, identity));
-    if (existingMappings.length > 1) return yield* fail('CONFLICT', 'More than one mapping uses this participant identity.');
+    if (existingMappings.length > 1) {return yield* fail('CONFLICT', 'More than one mapping uses this participant identity.');}
     const existing = existingMappings[0];
     const mapping: ImportMapping = { ...existing, ...identity, id: existing?.id ?? (yield* ids.next), source: 'whenIsGood',
       createdAt: existing?.createdAt ?? ctx.now.toISOString(), updatedAt: ctx.now.toISOString(), updatedBy: ctx.user.id };
@@ -73,20 +74,20 @@ export function upsertMapping(ctx: HandlerContext, input: MappingInput) {
       const participants = latest.stagedAvailability.map(({ volunteerId: _id, pendingReason: _reason, ...participant }) => participant);
       Object.assign(latest, stageParticipants(participants, ctx.state.volunteers, ctx.state.importMappings));
     }
-    if (synchronized) yield* applySynchronizedParticipants(ctx.state, synchronized.participants.map(({ volunteerId: _id, pendingReason: _reason, ...row }) => row), ctx.now, { kind: 'administrator', id: ctx.user.id }, false);
+    if (synchronized) {yield* applySynchronizedParticipants(ctx.state, synchronized.participants.map(({ volunteerId: _id, pendingReason: _reason, ...row }) => row), ctx.now, { kind: 'administrator', id: ctx.user.id }, false);}
     return { mapping };
   });
 }
 
 export function promoteImport(ctx: HandlerContext, resultsCode: string) {
   return Effect.gen(function* () {
-    if (ctx.state.synchronizations.length) return yield* fail('CONFLICT', 'Automatic synchronization has replaced import promotion. Use Sync now.');
+    if (ctx.state.synchronizations.length) {return yield* fail('CONFLICT', 'Automatic synchronization has replaced import promotion. Use Sync now.');}
     const run = latestStaged(ctx, (row) => row.resultId === resultsCode);
-    if (!run) return yield* fail('NOT_FOUND', 'Preview the latest availability before importing.');
+    if (!run) {return yield* fail('NOT_FOUND', 'Preview the latest availability before importing.');}
     for (const participant of run.stagedAvailability) {
-      if (!participant.volunteerId) continue;
-      if (!ctx.state.volunteers.some(row => row.id === participant.volunteerId)) return yield* fail('CONFLICT', 'A mapped volunteer no longer exists.');
-      if (participant.intervals.some(row => row.timeZone !== ctx.config.timeZone)) return yield* fail('CONFLICT', 'Import contains availability in another time zone.');
+      if (!participant.volunteerId) {continue;}
+      if (!ctx.state.volunteers.some(row => row.id === participant.volunteerId)) {return yield* fail('CONFLICT', 'A mapped volunteer no longer exists.');}
+      if (participant.intervals.some(row => row.timeZone !== ctx.config.timeZone)) {return yield* fail('CONFLICT', 'Import contains availability in another time zone.');}
     }
     const represented = new Set(weeklyAvailabilityByVolunteer(run.stagedAvailability).keys());
     yield* applyImportedAvailability(ctx.state, { participants: run.stagedAvailability, runId: run.id, now: ctx.now,

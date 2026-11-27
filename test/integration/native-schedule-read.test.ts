@@ -5,61 +5,75 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Schema } from 'effect';
-import { expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import { resultSchemas } from '../../src/shared/api/schemas';
 import { executeCommit, prepareScheduleBackfill } from '../../src/worker/repositories/database';
 import { applySql } from '../helpers/database';
 
-it('exchanges real Google-style credentials and reads prepared schedules through native Worker crypto and D1', async () => {
-  const work = await mkdtemp(join(tmpdir(), 'native-schedule-read-')); let runtime: Miniflare | undefined;
-  try {
-    await build({ entryPoints: [resolve('src/worker/index.ts')], bundle: true, format: 'esm', platform: 'browser',
-      outfile: join(work, 'worker.js'), logLevel: 'silent' });
-    await build({ entryPoints: [resolve('src/worker/scheduleRead/worker.ts')], bundle: true, format: 'esm', platform: 'browser',
-      outfile: join(work, 'reader.js'), logLevel: 'silent' });
-    const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
-    const key = { ...await exportJWK(publicKey), kid: 'synthetic-read-test', alg: 'RS256', use: 'sig' };
-    const google = (email: string, verified = true) => new SignJWT({ email, email_verified: verified })
-      .setProtectedHeader({ alg: 'RS256', kid: key.kid }).setIssuer('https://accounts.google.com')
-      .setAudience('native-read-client').setIssuedAt().setExpirationTime('10m').sign(privateKey);
-    let googleReads = 0;
-    const outboundService = (request: Request) => {
-        if (request.url !== 'https://www.googleapis.com/oauth2/v3/certs') throw Error('Unexpected synthetic external request');
-        googleReads++; return Response.json({ keys: [key] }, { headers: { 'Cache-Control': 'public,max-age=3600' } });
-      };
-    const readerBindings = { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'enabled', SCHEDULE_READ_AUDIENCE: 'native', SCHEDULE_READ_KEY: 'ac'.repeat(32) };
-    runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'native-schedule-read', modules: true, modulesRoot: work,
-      scriptPath: join(work, 'worker.js'), compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, serviceBindings: { SCHEDULE_READER: 'private-reader' },
-      outboundService, bindings: { OAUTH_CLIENT_ID: 'native-read-client', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
-        SCHEDULE_READ_MODE: 'enabled', SCHEDULE_READ_AUDIENCE: 'native', SCHEDULE_READ_KEY: 'ac'.repeat(32),
-        DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00' },
+let work = '';
+let runtime: Miniflare;
+let db: D1Database;
+let google: (email: string, verified?: boolean) => Promise<string>;
+let googleReads = 0;
 
-    }, { name: 'private-reader', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
-      compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, bindings: readerBindings, outboundService },
-      { name: 'google-only', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
-        compatibilityDate: '2026-10-04', bindings: readerBindings, outboundService },
-      { name: 'generic-main', modules: true, modulesRoot: work, scriptPath: join(work, 'worker.js'),
-        compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, outboundService,
-        bindings: { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'prepare', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
-          DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00' } },
-      { name: 'disabled-reader', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
-        compatibilityDate: '2026-10-04', bindings: { ...readerBindings, SCHEDULE_READ_MODE: 'disabled' }, outboundService }] }));
-    const db = await runtime.getD1Database('DB') as unknown as D1Database;
-    await applySql(db, await readFile(new URL('../../schema.sql', import.meta.url), 'utf8'));
-    await applySql(db, await readFile(new URL('../fixtures/seed.sql', import.meta.url), 'utf8'));
-    await executeCommit(db, await prepareScheduleBackfill(db));
+beforeAll(async () => {
+  work = await mkdtemp(join(tmpdir(), 'native-schedule-read-'));
+  await build({ entryPoints: [resolve('src/worker/index.ts')], bundle: true, format: 'esm', platform: 'browser',
+    outfile: join(work, 'worker.js'), logLevel: 'silent' });
+  await build({ entryPoints: [resolve('src/worker/scheduleRead/worker.ts')], bundle: true, format: 'esm', platform: 'browser',
+    outfile: join(work, 'reader.js'), logLevel: 'silent' });
+  const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
+  const key = { ...await exportJWK(publicKey), kid: 'synthetic-read-test', alg: 'RS256', use: 'sig' };
+  google = (email: string, verified = true) => new SignJWT({ email, email_verified: verified })
+    .setProtectedHeader({ alg: 'RS256', kid: key.kid }).setIssuer('https://accounts.google.com')
+    .setAudience('native-read-client').setIssuedAt().setExpirationTime('10m').sign(privateKey);
+  const outboundService = (request: Request) => {
+    if (request.url !== 'https://www.googleapis.com/oauth2/v3/certs') {throw Error('Unexpected synthetic external request');}
+    googleReads++; return Response.json({ keys: [key] }, { headers: { 'Cache-Control': 'public,max-age=3600' } });
+  };
+  const readerBindings = { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'enabled', SCHEDULE_READ_AUDIENCE: 'native', SCHEDULE_READ_KEY: 'ac'.repeat(32) };
+  runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'native-schedule-read', modules: true, modulesRoot: work,
+    scriptPath: join(work, 'worker.js'), compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, serviceBindings: { SCHEDULE_READER: 'private-reader' },
+    outboundService, bindings: { OAUTH_CLIENT_ID: 'native-read-client', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
+      SCHEDULE_READ_MODE: 'enabled', SCHEDULE_READ_AUDIENCE: 'native', SCHEDULE_READ_KEY: 'ac'.repeat(32),
+      DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00' },
+
+  }, { name: 'private-reader', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
+    compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, bindings: readerBindings, outboundService },
+    { name: 'google-only', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
+      compatibilityDate: '2026-10-04', bindings: readerBindings, outboundService },
+    { name: 'generic-main', modules: true, modulesRoot: work, scriptPath: join(work, 'worker.js'),
+      compatibilityDate: '2026-10-04', d1Databases: { DB: 'native-read-shared' }, outboundService,
+      bindings: { OAUTH_CLIENT_ID: 'native-read-client', SCHEDULE_READ_MODE: 'prepare', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test',
+        DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00' } },
+    { name: 'disabled-reader', modules: true, modulesRoot: work, scriptPath: join(work, 'reader.js'),
+      compatibilityDate: '2026-10-04', bindings: { ...readerBindings, SCHEDULE_READ_MODE: 'disabled' }, outboundService }] }));
+  db = await runtime.getD1Database('DB');
+  await applySql(db, await readFile(new URL('../../schema.sql', import.meta.url), 'utf8'));
+  await applySql(db, await readFile(new URL('../fixtures/seed.sql', import.meta.url), 'utf8'));
+  await executeCommit(db, await prepareScheduleBackfill(db));
+});
+
+afterAll(async () => {
+  await runtime?.dispose();
+  if (work) {await rm(work, { recursive: true, force: true });}
+});
+
+it('exchanges real Google-style credentials and reads prepared schedules through native Worker crypto and D1', async () => {
     const admin = await google('admin@example.test');
     async function call(operation: string, credential: string, path = '/api', payload: unknown = {}) {
-      const response = await runtime!.dispatchFetch('https://local'+path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(operation === 'admin.sync.read' ? { 'X-Sync-Read-Protocol': '2' } : {}) },
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (operation === 'admin.sync.read') {headers['X-Sync-Read-Protocol'] = '2';}
+      const response = await runtime!.dispatchFetch('https://local'+path, { method: 'POST', headers,
         body: JSON.stringify({ operation, credential, payload }) });
       return { response, body: await response.json() };
     }
     async function signIn(credential: string) {
       const proof = await runtime!.dispatchFetch('https://local/api/identity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) });
       const value = await proof.json() as { ok: boolean; data?: { credential: string; expiresAt: number } };
-      if (!value.ok) return { response: proof, body: value };
+      if (!value.ok) {return { response: proof, body: value };}
       expect(value.data?.credential).toMatch(/^g1\./);
-      expect(value.data!.expiresAt).toBeLessThanOrEqual(Date.now() + 60000);
+      expect(value.data!.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000);
       return call('session.me', value.data!.credential);
     }
     expect((await call('session.me', admin)).body).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST', details: { signInProtocol: 3 } } });
@@ -80,14 +94,14 @@ it('exchanges real Google-style credentials and reads prepared schedules through
     await db.prepare("UPDATE users SET active=0 WHERE id='user-admin'").run();
     expect((await call('session.me', identityProof)).response.status).toBe(401);
     await db.prepare("UPDATE users SET active=1 WHERE id='user-admin'").run();
-    for (const body of [{ credential: admin, email: 'other@example.test' }, { credential: 'x'.repeat(65537) }]) {
+    for (const body of [{ credential: admin, email: 'other@example.test' }, { credential: 'x'.repeat(65_537) }]) {
       const rejected = await runtime.dispatchFetch('https://local/api/identity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       expect(rejected.status).toBe(400);
     }
     const envelope = Schema.Struct({ ok: Schema.Literal(true), data: resultSchemas['session.me'] });
     const session = Schema.decodeUnknownSync(envelope)((await signIn(admin)).body);
     expect(session.data).toHaveProperty('readSession');
-    expect(session.data.readSession?.expiresAt).toBeLessThanOrEqual(Date.now()+600000);
+    expect(session.data.readSession?.expiresAt).toBeLessThanOrEqual(Date.now()+600_000);
     const ticket = session.data.readSession!.credential;
     const read = await call('admin.schedule.read', ticket, '/api/schedule');
     expect(read.response.status).toBe(200);
@@ -122,7 +136,7 @@ it('exchanges real Google-style credentials and reads prepared schedules through
         ('insights-old-assignment','session-1','volunteer-3',1,'assigned'),
         ('insights-current-assignment','session-1','volunteer-1',2,'assigned'),
         ('insights-cancelled','session-1','volunteer-2',2,'cancelled')`),
-      db.prepare("UPDATE volunteers SET name=? WHERE id='volunteer-1'").bind('Synthetic \"quoted\" \u2603'),
+      db.prepare("UPDATE volunteers SET name=? WHERE id='volunteer-1'").bind('Synthetic "quoted" \u2603'),
       db.prepare("UPDATE volunteers SET lifecycle_status='active' WHERE id='volunteer-3'"),
     ]);
     const projectedInsights = await call('admin.insights.read', ticket);
@@ -131,7 +145,7 @@ it('exchanges real Google-style credentials and reads prepared schedules through
     expect(projectedInsights.body).toEqual(await genericInsights.json());
     const insights = Schema.decodeUnknownSync(resultSchemas['admin.insights.read'])((projectedInsights.body as { data: unknown }).data);
     expect(insights.leftoverVolunteers.map(row => row.id)).toEqual(['volunteer-2', 'volunteer-3']);
-    expect(insights.grid.some(cell => cell.volunteers.some(row => row.name === 'Synthetic \"quoted\" \u2603'))).toBe(true);
+    expect(insights.grid.some(cell => cell.volunteers.some(row => row.name === 'Synthetic "quoted" \u2603'))).toBe(true);
     await db.batch([
       db.prepare("DELETE FROM assignments WHERE id LIKE 'insights-%'"),
       db.prepare("DELETE FROM scheduling_runs WHERE id LIKE 'insights-%'"),
@@ -140,7 +154,7 @@ it('exchanges real Google-style credentials and reads prepared schedules through
     ]);
     expect(googleReads).toBe(3);
     const checkedAt = '2026-10-17T20:00:00Z';
-    const participant = { id: 'synthetic-quote"', name: 'Synthetic \"quote\" \u2603', email: null, intervals: [], identityStable: true };
+    const participant = { id: 'synthetic-quote"', name: 'Synthetic "quote" \u2603', email: null, intervals: [], identityStable: true };
     const pendingParticipant = { ...participant, resolvable: true, reason: 'new', present: true, firstSeenAt: checkedAt, lastSeenAt: checkedAt };
     await db.batch([
       db.prepare("INSERT INTO imports(id,source,content_hash,status,started_at,completed_at,participant_count,matched_count,unmatched,staged_availability) VALUES ('synthetic-history','whenIsGood','hash','completed',?,?,1,0,?,?)")
@@ -226,5 +240,4 @@ it('exchanges real Google-style credentials and reads prepared schedules through
     expect((await call('admin.sync.read', ticket)).body).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } });
     expect((await call('admin.insights.read', ticket)).body).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } });
     expect(googleReads).toBe(3);
-  } finally { await runtime?.dispose(); await rm(work, { recursive: true, force: true }); }
 });

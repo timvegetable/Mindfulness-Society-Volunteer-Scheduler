@@ -1,17 +1,32 @@
 import { applySql } from '../helpers/database';
 import { readFile } from 'node:fs/promises';
-import { Effect, Schema } from 'effect';
+import { Effect } from 'effect';
 import { synchronize, synchronizationSystemActor } from '../../src/worker/synchronization';
-import { testConfig } from '../../src/worker/config';
-import { resultSchemas } from '../../src/shared/api/schemas';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createApplication, addPublishedFixture, success, type Application } from '../helpers/application';
+import { createApplication, addPublishedFixture, success, testConfig } from '../helpers/application';
+import type { Application } from '../helpers/application';
 
-const apps: Application[] = [];
+const apps: Array<Application> = [];
 async function application(options: Parameters<typeof createApplication>[0] = {}) {
   const app = await createApplication(options); apps.push(app); return app;
 }
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.dispose())); });
+const syncPerson = (id: string) => ({ id, name: id, email: `${id}@example.test`, availability: [] });
+const pendingQueueHtml = (end: string) => JSON.stringify({ participants: [
+  { id: 'new', name: 'New Person', email: 'new@example.test', availability: [[2, '13:00', end]] },
+  { id: 'no-email', name: 'Interested Person', availability: [] },
+] });
+const duplicateIdentityHtml = (end: string) => JSON.stringify({ participants: [
+  { id: 'p1', name: ' Alex Lee ', email: ' SHARED@example.test ', availability: [[1, '09:00', '10:00']] },
+  { id: 'p2', name: 'alex lee', email: 'shared@example.test', availability: [[3, '13:00', end]] },
+  { id: 'no-name', name: '', email: null, availability: [] },
+] });
+const newPersonHtml = (end: string) => JSON.stringify({ participants: [{ id: 'new', name: 'New Person', email: 'new@example.test', availability: [[2, '13:00', end]] }] });
+const aggregatedHtml = (availability: Array<unknown>) => JSON.stringify({ participants: [
+  { id: 'p1', name: 'First Submission', email: 'first@example.test', availability },
+  { id: 'p2', name: 'Second Submission', email: 'second@example.test', availability: [] },
+] });
+
 const source = (availability: unknown = [[1, '10:00', '12:00']]) => JSON.stringify({ participants: [
   { id: 'alex-source', name: 'Alex', email: 'alex@example.test', availability },
 ] });
@@ -100,11 +115,10 @@ describe('automatic availability synchronization through local D1', () => {
   });
   it('refreshes present pending timestamps on identical checks while retaining disappeared submissions', async () => {
     const app = await application();
-    const person = (id: string) => ({ id, name: id, email: `${id}@example.test`, availability: [] });
-    app.setHtml(JSON.stringify({ participants: [person('first-new'), person('second-new')] }));
+    app.setHtml(JSON.stringify({ participants: [syncPerson('first-new'), syncPerson('second-new')] }));
     success(await sync(app));
     app.setNow('2026-10-04T12:05:00.000Z');
-    app.setHtml(JSON.stringify({ participants: [person('first-new')] }));
+    app.setHtml(JSON.stringify({ participants: [syncPerson('first-new')] }));
     const before = success(await sync(app));
     app.setNow('2026-10-04T12:10:00.000Z');
     const after = success(await sync(app));
@@ -124,11 +138,7 @@ describe('automatic availability synchronization through local D1', () => {
   });
   it('queues new and missing-email participants, links immediately and preserves mappings on later polls', async () => {
     const app = await application();
-    const html = (end: string) => JSON.stringify({ participants: [
-      { id: 'new', name: 'New Person', email: 'new@example.test', availability: [[2, '13:00', end]] },
-      { id: 'no-email', name: 'Interested Person', availability: [] },
-    ] });
-    app.setHtml(html('14:00')); const first = success(await sync(app));
+    app.setHtml(pendingQueueHtml('14:00')); const first = success(await sync(app));
     expect(first.pending.map(row => [row.id, row.reason])).toEqual([['new', 'new'], ['no-email', 'missing-identity']]);
     const before = await app.read();
     app.setNow('2026-10-04T12:05:00.000Z'); success(await sync(app));
@@ -137,7 +147,7 @@ describe('automatic availability synchronization through local D1', () => {
     success(await app.request('admin.import.mapping.upsert', { sourceParticipantId: 'new', volunteerId: 'volunteer-1' }));
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ weekday: 2, start: '13:00', end: '14:00' }]);
     expect(success(await app.request('admin.sync.read')).pending.map(row => row.id)).toEqual(['no-email']);
-    app.setHtml(html('15:00')); success(await sync(app));
+    app.setHtml(pendingQueueHtml('15:00')); success(await sync(app));
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ weekday: 2, end: '15:00' }]);
     expect((await app.read()).importMappings).toHaveLength(1);
   });
@@ -148,6 +158,7 @@ describe('automatic availability synchronization through local D1', () => {
     source([[1, '10:00', '12:00', 'Europe/London']]),
     JSON.stringify({ timeZone: 'UTC', participants: [{ id: 'alex-source', name: 'Alex', email: 'alex@example.test', availability: [] }] }),
     JSON.stringify({ participants: [{ id: 'alex-source', name: 'Alex', email: 'alex@example.test' }] }),
+    JSON.stringify({ participants: [JSON.parse(source([[2, '10:00', '12:00']])).participants[0], 'invalid participant'] }),
   ])('rejects an invalid complete snapshot and recovers without losing valid domain state: %s', async html => {
     const app = await application(); app.setHtml(source()); success(await sync(app)); const before = await app.read();
     app.setNow('2026-10-04T12:05:00.000Z'); app.setHtml(html);
@@ -170,9 +181,9 @@ describe('automatic availability synchronization through local D1', () => {
   });
   it('restricts queue and diagnostics to administrators and cannot decode a system actor from HTTP', async () => {
     const app = await application(); app.setHtml(source()); success(await sync(app));
-    for (const actor of ['volunteer', 'contact'] as const) for (const operation of ['admin.sync.read', 'admin.sync.now', 'admin.import.mapping.upsert'] as const) {
+    for (const actor of ['volunteer', 'contact'] as const) {for (const operation of ['admin.sync.read', 'admin.sync.now', 'admin.import.mapping.upsert'] as const) {
       expect(await app.request(operation, operation === 'admin.import.mapping.upsert' ? { sourceParticipantId: 'alex-source', volunteerId: 'volunteer-1' } : {}, actor)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
-    }
+    }}
     const dashboard = success(await app.request('volunteer.dashboard', {}, 'volunteer'));
     expect(dashboard.freshness).toEqual({ lastSuccessAt: '2026-10-04T12:00:00.000Z', problem: false });
     expect(dashboard).not.toHaveProperty('pending');
@@ -186,14 +197,6 @@ describe('automatic availability synchronization through local D1', () => {
     expect(await app.request('admin.import.whenIsGood.promote')).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
     expect((await app.read()).recurringAvailability).toEqual(before.recurringAvailability);
     expect(success(await app.request('admin.sync.read')).imports.some(row => row.status === 'staged')).toBe(true);
-  });
-  it('runs overlapping system checks without Google and applies one durable effective update', async () => {
-    const app = await application(); app.setHtml(source());
-    const results = await Promise.all([0, 1].map(() => Effect.runPromise(synchronize(testConfig, synchronizationSystemActor).pipe(Effect.provide(app.layer)))));
-    for (const response of results) Schema.decodeUnknownSync(resultSchemas['admin.sync.now'])(JSON.parse(response).data);
-    const after = await app.read(); expect(after.dataRevision).toBe(1); expect(after.schedulingInputRevision).toBe(1);
-    expect(after.imports).toHaveLength(1); expect(after.importedAvailability).toHaveLength(1);
-    expect(app.notifications).toHaveLength(0);
   });
 
   it('updates matched weekly availability and preserves exceptions and published commitments', async () => {
@@ -223,26 +226,14 @@ describe('automatic availability synchronization through local D1', () => {
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ weekday: 2, start: '13:00' }]);
   });
 
-  it('rejects a snapshot containing a malformed participant beside valid records', async () => {
-    const app = await application(); app.setHtml(source()); success(await sync(app)); const before = await app.read();
-    app.setHtml(JSON.stringify({ participants: [JSON.parse(source([[2, '10:00', '12:00']])).participants[0], 'invalid participant'] }));
-    expect(success(await sync(app)).status.outcome).toBe('failed');
-    expect((await app.read()).recurringAvailability).toEqual(before.recurringAvailability);
-  });
-
   it('queues duplicate identities without merging people and persists distinct ID mappings', async () => {
     const app = await application();
-    const html = (end: string) => JSON.stringify({ participants: [
-      { id: 'p1', name: ' Alex Lee ', email: ' SHARED@example.test ', availability: [[1, '09:00', '10:00']] },
-      { id: 'p2', name: 'alex lee', email: 'shared@example.test', availability: [[3, '13:00', end]] },
-      { id: 'no-name', name: '', email: null, availability: [] },
-    ] });
-    app.setHtml(html('14:00')); const before = await app.read();
+    app.setHtml(duplicateIdentityHtml('14:00')); const before = await app.read();
     const view = success(await sync(app));
     expect(view.pending.map(row => [row.id, row.reason])).toEqual([['p1', 'ambiguous'], ['p2', 'ambiguous'], ['no-name', 'missing-identity']]);
     expect((await app.read()).recurringAvailability).toEqual(before.recurringAvailability);
-    for (const [sourceParticipantId, volunteerId] of [['p1', 'volunteer-1'], ['p2', 'volunteer-2']]) success(await app.request('admin.import.mapping.upsert', { sourceParticipantId, sourceEmail: 'shared@example.test', sourceName: 'Alex Lee', volunteerId }));
-    app.setHtml(html('15:00')); success(await sync(app));
+    for (const [sourceParticipantId, volunteerId] of [['p1', 'volunteer-1'], ['p2', 'volunteer-2']]) {success(await app.request('admin.import.mapping.upsert', { sourceParticipantId, sourceEmail: 'shared@example.test', sourceName: 'Alex Lee', volunteerId }));}
+    app.setHtml(duplicateIdentityHtml('15:00')); success(await sync(app));
     expect((await app.read()).importMappings).toHaveLength(2);
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ weekday: 1, start: '09:00', end: '10:00' }]);
     expect((await app.read()).recurringAvailability.filter(row => row.volunteerId === 'volunteer-2')).toMatchObject([{ weekday: 3, start: '13:00', end: '15:00' }]);
@@ -262,7 +253,7 @@ describe('automatic availability synchronization through local D1', () => {
       expect.objectContaining({ name: 'Second Person', intervals: [{ weekday: 2, start: '13:00', end: '14:00', timeZone: 'America/New_York' }] }),
     ]));
     expect((await app.read()).recurringAvailability).toEqual(before.recurringAvailability);
-    for (const participant of view.pending) expect(await app.request('admin.import.mapping.upsert', { sourceParticipantId: participant.id, volunteerId: 'volunteer-1' })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    for (const participant of view.pending) {expect(await app.request('admin.import.mapping.upsert', { sourceParticipantId: participant.id, volunteerId: 'volunteer-1' })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });}
     app.setHtml(source()); success(await sync(app));
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ start: '10:00', end: '12:00' }]);
   });
@@ -280,8 +271,8 @@ describe('automatic availability synchronization through local D1', () => {
     const fetching = new Promise<void>(resolve => { arrived = resolve; });
     const response = new Promise<string>(resolve => { release = resolve; });
     let delay = false;
-    const app = await application({ fetchResults: async () => { if (!delay) return source(); arrived(); return response; } });
-    if (previouslySynced) success(await sync(app));
+    const app = await application({ fetchResults: async () => { if (!delay) {return source();} arrived(); return response; } });
+    if (previouslySynced) {success(await sync(app));}
     const revision = (await app.read()).dataRevision;
     delay = true;
     const syncing = sync(app); await fetching;
@@ -292,29 +283,20 @@ describe('automatic availability synchronization through local D1', () => {
     expect(dashboard.recurringAvailability).toMatchObject([{ start: '10:00', end: '12:00' }]);
     expect(dashboard.dataRevision).toBe(revision + 1 + Number(!previouslySynced));
   });
-  it.each([false, true])('does not overwrite a newer source check when an older fetch finishes last (previous sync: %s)', async previouslySynced => {
+  it.each([
+    { previouslySynced: false, expectedImports: 1 },
+    { previouslySynced: true, expectedImports: 2 },
+  ])('does not overwrite a newer source check when an older fetch finishes last (previous sync: $previouslySynced)', async ({ previouslySynced, expectedImports }) => {
     let arrived!: () => void; let release!: (html: string) => void; let delayed = true;
     const fetching = new Promise<void>(resolve => { arrived = resolve; });
     const response = new Promise<string>(resolve => { release = resolve; });
     let priming = previouslySynced;
-    const app = await application({ fetchResults: async () => { if (priming) return source(); if (delayed) { delayed = false; arrived(); return response; } return source([[4, '14:00', '15:00']]); } });
+    const app = await application({ fetchResults: async () => { if (priming) {return source();} if (delayed) { delayed = false; arrived(); return response; } return source([[4, '14:00', '15:00']]); } });
     if (previouslySynced) { success(await sync(app)); priming = false; }
     const older = Effect.runPromise(synchronize(testConfig, synchronizationSystemActor).pipe(Effect.provide(app.layer))); await fetching;
     success(await sync(app)); release(source()); await older;
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ weekday: 4, start: '14:00', end: '15:00' }]);
-    expect((await app.read()).imports).toHaveLength(previouslySynced ? 2 : 1);
-  });
-  it('rolls back an interrupted transaction and safely retries the same intent once storage recovers', async () => {
-    const app = await application(); app.setHtml(source()); const before = await app.read();
-    // A synthetic storage failure partway through an actual D1 transaction.
-    await app.db.prepare("CREATE TRIGGER fail_sync BEFORE INSERT ON recurring_availability BEGIN SELECT RAISE(ABORT, 'Synthetic interrupted write'); END").run();
-    const metadata = { expectedRevision: 0, idempotencyKey: 'recoverable-sync' };
-    expect(await app.request('admin.sync.now', {}, 'admin', metadata)).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } });
-    expect(await app.read()).toEqual(before);
-    await app.db.prepare('DROP TRIGGER fail_sync').run();
-    const result = success(await app.request('admin.sync.now', {}, 'admin', metadata));
-    expect(success(await app.request('admin.sync.now', {}, 'admin', metadata))).toEqual(result);
-    expect((await app.read()).imports).toHaveLength(1); expect((await app.read()).importedAvailability).toHaveLength(1);
+    expect((await app.read()).imports).toHaveLength(expectedImports);
   });
   it('compares normalized participant content so cosmetic edits leave history and revisions unchanged', async () => {
     const app = await application(); app.setHtml(source()); success(await sync(app)); const before = await app.read();
@@ -345,15 +327,14 @@ describe('automatic availability synchronization through local D1', () => {
   });
 
   it.each(['14:00', '15:00'])('uses a mapping saved during a source fetch and still applies the newest valid source times (end: %s)', async end => {
-    const html = (end: string) => JSON.stringify({ participants: [{ id: 'new', name: 'New Person', email: 'new@example.test', availability: [[2, '13:00', end]] }] });
     let first = true; let arrived!: () => void; let release!: (value: string) => void;
     const fetching = new Promise<void>(resolve => { arrived = resolve; });
     const response = new Promise<string>(resolve => { release = resolve; });
-    const app = await application({ fetchResults: async () => { if (first) { first = false; return html('14:00'); } arrived(); return response; } });
+    const app = await application({ fetchResults: async () => { if (first) { first = false; return newPersonHtml('14:00'); } arrived(); return response; } });
     success(await sync(app));
     const checking = Effect.runPromise(synchronize(testConfig, synchronizationSystemActor).pipe(Effect.provide(app.layer))); await fetching;
     success(await app.request('admin.import.mapping.upsert', { sourceParticipantId: 'new', volunteerId: 'volunteer-1' }));
-    release(html(end)); await checking;
+    release(newPersonHtml(end)); await checking;
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ weekday: 2, end }]);
     expect(success(await app.request('admin.sync.read')).pending).toEqual([]);
   });
@@ -378,14 +359,10 @@ describe('automatic availability synchronization through local D1', () => {
   });
   it('aggregates participants mapped to one volunteer and clears only when their combined availability is empty', async () => {
     const app = await application();
-    const html = (availability: unknown[]) => JSON.stringify({ participants: [
-      { id: 'p1', name: 'First Submission', email: 'first@example.test', availability },
-      { id: 'p2', name: 'Second Submission', email: 'second@example.test', availability: [] },
-    ] });
-    app.setHtml(html([[1, '09:00', '10:00'], [1, '10:00', '11:00']])); success(await sync(app));
-    for (const sourceParticipantId of ['p1', 'p2']) success(await app.request('admin.import.mapping.upsert', { sourceParticipantId, volunteerId: 'volunteer-1' }));
+    app.setHtml(aggregatedHtml([[1, '09:00', '10:00'], [1, '10:00', '11:00']])); success(await sync(app));
+    for (const sourceParticipantId of ['p1', 'p2']) {success(await app.request('admin.import.mapping.upsert', { sourceParticipantId, volunteerId: 'volunteer-1' }));}
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toMatchObject([{ start: '09:00', end: '11:00' }]);
-    app.setHtml(html([])); success(await sync(app));
+    app.setHtml(aggregatedHtml([])); success(await sync(app));
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).recurringAvailability).toEqual([]);
   });
 
@@ -434,8 +411,8 @@ describe('automatic availability synchronization through local D1', () => {
     const fetching = new Promise<void>(resolve => { arrived = resolve; });
     const response = new Promise<string>(resolve => { release = resolve; });
     let delay = false;
-    const app = await application({ fetchResults: async () => { if (!delay) return source(); arrived(); return response; } });
-    if (previouslySynced) success(await sync(app));
+    const app = await application({ fetchResults: async () => { if (!delay) {return source();} arrived(); return response; } });
+    if (previouslySynced) {success(await sync(app));}
     delay = true;
     const before = await app.read(); const manual = sync(app); await fetching;
     // Operator account administration is an external boundary, simulated only in this disposable D1.

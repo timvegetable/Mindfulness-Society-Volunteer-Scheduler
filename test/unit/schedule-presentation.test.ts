@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/domain/models';
-import { groupWeeklyScheduleRows, type ScheduleOccurrence } from '../../src/shared/domain/schedule-presentation';
+import { groupWeeklyScheduleRows } from '../../src/shared/domain/schedule-presentation';
+import type { ScheduleOccurrence } from '../../src/shared/domain/schedule-presentation';
 
 const baseSession: Session = {
   id: 'session-1', kind: 'center', centerId: 'opal', title: 'Opal Senior Center',

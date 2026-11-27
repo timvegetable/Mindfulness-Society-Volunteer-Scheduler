@@ -2,7 +2,8 @@ import { Effect } from 'effect';
 import { generateSchedule } from '../../../shared/domain/scheduler';
 import { sessionsStartingAfter } from '../../../shared/domain/availability';
 import { IdGenerator } from '../../services/IdGenerator';
-import { scheduleView, type HandlerContext } from './context';
+import { scheduleView } from './context';
+import type { HandlerContext } from './context';
 
 export function previewSchedule(ctx: HandlerContext) {
   return { sessions: sessionsStartingAfter(ctx.state.sessions, ctx.now.getTime()).filter(session => session.status !== 'cancelled'),
@@ -16,8 +17,8 @@ export function publishSchedule(ctx: HandlerContext) {
     const revision = Math.max(0, ...ctx.state.schedulingRuns.map((run) => run.outputRevision)) + 1;
     const assignments = [];
     const backups = [];
-    for (const row of output.assignments) assignments.push({ ...row, id: yield* ids.next, scheduleRevision: revision, status: 'assigned' as const, createdAt: ctx.now.toISOString() });
-    for (const row of output.backups) backups.push({ ...row, id: yield* ids.next, scheduleRevision: revision, status: 'available' as const });
+    for (const row of output.assignments) {assignments.push({ ...row, id: yield* ids.next, scheduleRevision: revision, status: 'assigned' as const, createdAt: ctx.now.toISOString() });}
+    for (const row of output.backups) {backups.push({ ...row, id: yield* ids.next, scheduleRevision: revision, status: 'available' as const });}
     ctx.state.assignments.push(...assignments);
     ctx.state.backups.push(...backups);
     ctx.state.schedulingRuns.push({ id: yield* ids.next, inputRevision: ctx.state.schedulingInputRevision, outputRevision: revision,

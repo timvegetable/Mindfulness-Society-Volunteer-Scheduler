@@ -12,7 +12,7 @@ export interface Volunteer {
   interviewStatus: 'complete' | 'incomplete'; readinessRank: number | null;
   source?: string | null; createdAt?: string | null; updatedAt?: string | null;
 }
-export interface User { id: string; email: string; roles: Role[]; volunteerId: string | null; centerIds: string[]; active: boolean }
+export interface User { id: string; email: string; roles: Array<Role>; volunteerId: string | null; centerIds: Array<string>; active: boolean }
 export interface RecurringInterval extends WeeklyInterval { id: string; volunteerId: string; source?: string | null; updatedAt?: string | null }
 export interface AvailabilityException extends Interval {
   id: string; volunteerId: string; date: string; kind: 'available' | 'unavailable'; timeZone: string;
@@ -35,12 +35,12 @@ export interface Backup { id: string; sessionId: string; volunteerId: string; sc
 export interface Shortfall { sessionId: string; required: number; assigned: number; missing: number }
 export interface SchedulingRun {
   id: string; inputRevision: number; outputRevision: number; status: 'staged' | 'completed' | 'failed';
-  startedAt?: string | null; completedAt?: string | null; assignmentIds: string[]; backupIds: string[]; shortfalls: Shortfall[]; diagnostic?: string | null;
+  startedAt?: string | null; completedAt?: string | null; assignmentIds: Array<string>; backupIds: Array<string>; shortfalls: Array<Shortfall>; diagnostic?: string | null;
 }
-export interface ImportParticipant { id: string; name: string; email: string | null; intervals: WeeklyInterval[]; identityStable?: boolean }
+export interface ImportParticipant { id: string; name: string; email: string | null; intervals: Array<WeeklyInterval>; identityStable?: boolean }
 export type PendingReason = 'new' | 'ambiguous' | 'missing-identity' | 'unstable-identity';
 export interface StagedParticipant extends ImportParticipant { volunteerId: string | null; pendingReason?: PendingReason }
-export interface PendingParticipant extends ImportParticipant { reason: PendingReason; resolvable: boolean; present: boolean; firstSeenAt: string; lastSeenAt: string; conflictingSubmissions?: ImportParticipant[] }
+export interface PendingParticipant extends ImportParticipant { reason: PendingReason; resolvable: boolean; present: boolean; firstSeenAt: string; lastSeenAt: string; conflictingSubmissions?: Array<ImportParticipant> }
 export interface SyncStatus {
   lastAttemptAt: string | null; lastSuccessAt: string | null; effectiveChangeAt: string | null;
   outcome: 'never' | 'changed' | 'unchanged' | 'failed'; diagnostic: string | null;
@@ -50,7 +50,7 @@ export interface SyncJobSummary {
   id: string; state: 'queued' | 'running' | 'succeeded' | 'failed'; createdAt: string; updatedAt: string; diagnostic: string | null;
 }
 export interface Synchronization extends SyncStatus {
-  id: string; generation: number; checkId: string | null; participants: StagedParticipant[]; pending: PendingParticipant[];
+  id: string; generation: number; checkId: string | null; participants: Array<StagedParticipant>; pending: Array<PendingParticipant>;
 }
 export interface CalendarSubscription {
   id: string;
@@ -67,8 +67,8 @@ export const emptySyncStatus = (): SyncStatus => ({ lastAttemptAt: null, lastSuc
 export interface ImportRun {
   id: string; source: string; contentHash: string; status: 'staged' | 'completed' | 'failed';
   startedAt?: string | null; completedAt?: string | null; actorId?: string | null; resultId?: string | null;
-  participantCount?: number | null; matchedCount?: number | null; unmatched: ImportParticipant[];
-  stagedAvailability: StagedParticipant[]; diagnostic?: string | null; promotedAt?: string | null; promotedBy?: string | null;
+  participantCount?: number | null; matchedCount?: number | null; unmatched: Array<ImportParticipant>;
+  stagedAvailability: Array<StagedParticipant>; diagnostic?: string | null; promotedAt?: string | null; promotedBy?: string | null;
 }
 export interface ImportMapping {
   id: string; source: string; sourceParticipantId?: string | null; sourceEmail?: string | null; sourceName?: string | null;
@@ -86,16 +86,16 @@ export type VolunteerChangeField = typeof volunteerChangeFields[number];
 export interface VolunteerChange {
   id: string; occurredAt: string; actorId: string; actorEmail: string; volunteerId: string; volunteerName: string;
   kind: VolunteerChangeKind;
-  changedFields: { field: VolunteerChangeField; before: string | null; after: string }[];
+  changedFields: Array<{ field: VolunteerChangeField; before: string | null; after: string }>;
 }
 /** Keyset position in the newest-first history: entries strictly older than this (occurredAt, then id). */
 export interface VolunteerChangeCursor { occurredAt: string; id: string }
 export interface Snapshot {
-  centers: Center[]; volunteers: Volunteer[]; users: User[]; recurringAvailability: RecurringInterval[];
-  availabilityExceptions: AvailabilityException[]; candidateSchedules: Candidate[]; sessions: Session[];
-  schedulingRuns: SchedulingRun[]; assignments: Assignment[]; backups: Backup[]; imports: ImportRun[];
-  importMappings: ImportMapping[]; importedAvailability: ImportedAvailability[];
-  synchronizations: Synchronization[]; calendarSubscriptions: CalendarSubscription[];
+  centers: Array<Center>; volunteers: Array<Volunteer>; users: Array<User>; recurringAvailability: Array<RecurringInterval>;
+  availabilityExceptions: Array<AvailabilityException>; candidateSchedules: Array<Candidate>; sessions: Array<Session>;
+  schedulingRuns: Array<SchedulingRun>; assignments: Array<Assignment>; backups: Array<Backup>; imports: Array<ImportRun>;
+  importMappings: Array<ImportMapping>; importedAvailability: Array<ImportedAvailability>;
+  synchronizations: Array<Synchronization>; calendarSubscriptions: Array<CalendarSubscription>;
   dataRevision: number; schedulingInputRevision: number;
   /** Last domain revision fully reconciled with the saved source participants. */
   synchronizedDataRevision: number | null;
@@ -104,11 +104,11 @@ export interface Snapshot {
 }
 export interface ProposedAssignment { sessionId: string; volunteerId: string }
 export interface ProposedBackup extends ProposedAssignment { position: number }
-export interface ScheduleOutput { assignments: ProposedAssignment[]; backups: ProposedBackup[]; shortfalls: Shortfall[] }
-export interface Coverage { volunteers: Volunteer[]; requestedCount: number; shortfall: number }
+export interface ScheduleOutput { assignments: Array<ProposedAssignment>; backups: Array<ProposedBackup>; shortfalls: Array<Shortfall> }
+export interface Coverage { volunteers: Array<Volunteer>; requestedCount: number; shortfall: number }
 export interface CandidateWithCoverage { candidate: Candidate; coverage: Coverage }
-export interface GridCell extends Interval { weekday: Weekday; volunteers: Volunteer[]; count: number }
-export interface Insights { leftoverVolunteers: Volunteer[]; grid: GridCell[] }
+export interface GridCell extends Interval { weekday: Weekday; volunteers: Array<Volunteer>; count: number }
+export interface Insights { leftoverVolunteers: Array<Volunteer>; grid: Array<GridCell> }
 export function emptySnapshot(): Snapshot {
   return { centers: [], volunteers: [], users: [], recurringAvailability: [], availabilityExceptions: [], candidateSchedules: [], sessions: [], schedulingRuns: [], assignments: [], backups: [], imports: [], importMappings: [], importedAvailability: [], synchronizations: [], calendarSubscriptions: [], dataRevision: 0, schedulingInputRevision: 0, synchronizedDataRevision: null, synchronizedSourceHash: null };
 }

@@ -4,9 +4,9 @@ export async function readSessionIdentity(service: Pick<Fetcher, 'fetch'>, crede
   try {
     const response = await service.fetch(new Request('https://read.internal/internal/read-session', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) }));
-    if (response.status === 401) throw new AppError('UNAUTHORIZED', 'Your read session expired or is invalid. Please sign in again.');
-    if (!response.ok) throw new AppError('INTERNAL_ERROR', 'Read authentication is temporarily unavailable.');
-    const value = await response.json() as { ok?: unknown; kind?: unknown; identity?: { accountId?: unknown; email?: unknown; expiresAt?: unknown } };
+    if (response.status === 401) {throw new AppError('UNAUTHORIZED', 'Your read session expired or is invalid. Please sign in again.');}
+    if (!response.ok) {throw new AppError('INTERNAL_ERROR', 'Read authentication is temporarily unavailable.');}
+    const value = await response.json<{ ok?: unknown; kind?: unknown; identity?: { accountId?: unknown; email?: unknown; expiresAt?: unknown } }>();
     const identity = value.identity;
     if (value.ok !== true || value.kind !== 'api.read' || !identity || typeof identity.accountId !== 'string' || !identity.accountId
       || typeof identity.email !== 'string' || !identity.email || identity.email !== identity.email.trim().toLowerCase()

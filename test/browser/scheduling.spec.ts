@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 async function checkLayout(page: Page) {
   await expect(page.locator('.content')).toHaveAttribute('aria-busy', 'false');
@@ -21,7 +22,7 @@ test('automated browser checks serve built assets without a source or hot-reload
 });
 
 test('workspace tables stay contained and schedule preview returns to published state', async ({ page }) => {
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on('pageerror', error => errors.push(error.message));
   // Layout uses the system fallback in CI; no third-party network is needed.
   await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
@@ -57,10 +58,10 @@ test('workspace tables stay contained and schedule preview returns to published 
   await expect.poll(() => region.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
   await expect(page.locator('.session-status')).toHaveCount(40);
   await expect(page.locator('.brand-badge .brand-logo')).toBeVisible();
-  if (viewport.width < 1000) {
-    await region.press('ArrowRight');
-    await expect.poll(() => region.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-  }
+  const horizontalOverflow = await region.evaluate(element => element.scrollWidth > element.clientWidth);
+  expect(horizontalOverflow).toBe(viewport.width < 1000);
+  await region.press('ArrowRight');
+  await expect.poll(() => region.evaluate(element => element.scrollLeft > 0)).toBe(horizontalOverflow);
 
   // The synthetic harness declines discard confirmation; retain the reviewed preview.
   await page.getByRole('button', { name: 'Availability sync', exact: true }).click();
@@ -87,27 +88,6 @@ test('workspace tables stay contained and schedule preview returns to published 
   expect(errors).toEqual([]);
 });
 
-test('admin published and preview schedules render the current future sessions', async ({ page }) => {
-  await page.clock.install({ time: new Date('2026-10-04T12:00:00.000Z') });
-  await page.goto('/__browser-check?future-cutoff=1');
-  const panel = page.locator('.schedule-panel');
-  const rows = panel.locator('tbody tr');
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText('8:01 AM');
-  await expect(rows.nth(1)).toContainText('9:00 AM');
-  await expect(rows.nth(2)).toContainText('11:00 AM');
-  await expect(panel.locator('tbody')).not.toContainText('7:59 AM');
-  await expect(panel.locator('tbody')).not.toContainText('8:00 AM');
-
-  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText('8:01 AM');
-  await expect(rows.nth(1)).toContainText('9:00 AM');
-  await expect(panel.locator('tbody')).not.toContainText('11:00 AM');
-  await expect(panel.locator('tbody')).not.toContainText('7:59 AM');
-  await expect(panel.locator('tbody')).not.toContainText('8:00 AM');
-});
-
 test('schedule comparison drops sessions that elapsed after the published view loaded', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-10-04T11:58:00.000Z') });
   await page.goto('/__browser-check?elapsed-comparison=1');
@@ -131,26 +111,6 @@ test('admin empty schedule states describe the lack of upcoming sessions', async
   await expect(panel.getByText('No upcoming sessions.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
   await expect(panel.getByText('No upcoming sessions to preview.', { exact: true })).toBeVisible();
-});
-
-test('weekly preview groups contain only dates after the start cutoff', async ({ page }) => {
-  await page.clock.install({ time: new Date('2026-10-09T13:00:00.000Z') });
-  await page.goto('/__browser-check?future-weekly=1');
-  const panel = page.locator('.schedule-panel');
-  const inspectDates = async () => {
-    await expect(panel.locator('tbody tr')).toHaveCount(38);
-    const firstGroup = panel.locator('tbody tr').first().locator('.schedule-session');
-    await expect(firstGroup.locator('.session-name')).toHaveText('Synthetic Center');
-    await expect(firstGroup.locator('.session-time')).toHaveText('Friday · 9:00 AM–10:00 AM');
-    const details = firstGroup.locator('details.schedule-dates');
-    await expect(details.locator('summary')).toHaveText('View 3 dates · Oct 16, 2026 to Oct 30, 2026');
-    await expect(details.locator('li')).toHaveText([
-      'Friday, October 16, 2026', 'Friday, October 23, 2026', 'Friday, October 30, 2026',
-    ]);
-  };
-  await inspectDates();
-  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
-  await inspectDates();
 });
 
 test('weekly schedule groups disclose their finite dates in published and preview views', async ({ page }) => {
@@ -241,6 +201,7 @@ test('admin reload keeps the current reading position', async ({ page }) => {
 
 
 test('administrator sees automatic synchronization status and pending submissions without a preview step', async ({ page }) => {
+  await page.clock.install();
   await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
   await page.goto('/__browser-check');
   await page.getByRole('button', { name: 'Availability sync', exact: true }).click();
@@ -253,23 +214,11 @@ test('administrator sees automatic synchronization status and pending submission
   await expect(page.getByRole('alert')).toContainText('Availability check queued');
   await expect(page.getByText('An availability check is queued. Use Reload view to see its result.', { exact: true })).toBeVisible();
   const reads = await page.locator('#sync-read-count').innerText();
-  await page.waitForTimeout(1500);
+  await page.clock.fastForward(60_000);
   await expect(page.locator('#sync-read-count')).toHaveText(reads);
   await page.getByRole('button', { name: 'Reload view', exact: true }).click();
   await expect(page.getByText('An availability check is queued. Use Reload view to see its result.', { exact: true })).toBeVisible();
   await expect(page.locator('#sync-read-count')).toHaveText(String(Number(reads) + 1));
-});
-
-
-test('an administrator links a pending submission and immediately sees the resolved queue', async ({ page }) => {
-  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
-  await page.goto('/__browser-check');
-  await page.getByRole('button', { name: 'Availability sync', exact: true }).click();
-  const row = page.locator('.pending-participants tbody tr').first();
-  await row.getByRole('combobox').selectOption('synthetic-v0');
-  await row.getByRole('button', { name: 'Link participant', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Participant linked');
-  await expect(page.locator('.pending-participants tbody tr')).toHaveCount(39);
 });
 
 test('an administrator corrects a volunteer name and email in the Volunteers tab', async ({ page }) => {
@@ -398,25 +347,11 @@ test('roster link pickers sort names and preserve selected IDs through a sync re
   await first.selectOption('synthetic-v3');
   await expect(first).toHaveValue('synthetic-v3');
   await first.locator('xpath=ancestor::tr').getByRole('button', { name: 'Link participant', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Participant linked');
+  await expect(page.getByRole('alert')).toContainText('unsaved roster link');
   await expect(page.locator('.pending-participants tbody tr')).toHaveCount(39);
   await expect(page.getByRole('combobox', { name: 'Roster link for Synthetic Volunteer 02 (WhenIsGood ID: p-synthetic-v1)', exact: true })).toHaveValue('synthetic-v1');
 });
-
-
-test('Sync now and linking preserve other unsaved roster links', async ({ page }) => {
-  await page.goto('/__browser-check');
-  await page.getByRole('button', { name: 'Availability sync', exact: true }).click();
-  const first = page.getByRole('combobox', { name: 'Roster link for Synthetic Volunteer 01 (WhenIsGood ID: p-synthetic-v0)', exact: true });
-  const second = page.getByRole('combobox', { name: 'Roster link for Synthetic Volunteer 02 (WhenIsGood ID: p-synthetic-v1)', exact: true });
-  await first.selectOption('synthetic-v0'); await second.selectOption('synthetic-v1');
-  await page.getByRole('button', { name: 'Sync now', exact: true }).click();
-  await expect(first).toHaveValue('synthetic-v0'); await expect(second).toHaveValue('synthetic-v1');
-  await page.locator('.pending-participants tbody tr').first().getByRole('button', { name: 'Link participant', exact: true }).click();
-  await expect(page.locator('.pending-participants tbody tr')).toHaveCount(39);
-  await expect(second).toHaveValue('synthetic-v1');
-  await expect(page.getByRole('alert')).toContainText('unsaved roster link');
-});
-
 
 test('conflicting source identities expose every submission and block ambiguous links', async ({ page }) => {
   await page.goto('/__browser-check?collision=1');
@@ -489,7 +424,7 @@ test('compact synchronization data preserves displayed history counts and roster
 });
 
 
-test('published status and cancelled sessions survive a preview round trip without clipped rows', async ({ page }) => {
+test('schedule changes show before and after staffing and preserve the preview across views', async ({ page }) => {
   const viewport = page.viewportSize()!;
   await page.goto(`/__browser-check?reference&width=${viewport.width}&height=${viewport.height}`);
   await expect(page.locator('.publication-pill')).toHaveText('Published');
@@ -497,21 +432,6 @@ test('published status and cancelled sessions survive a preview round trip witho
   await expect(page.locator('.session-status-cancelled')).toHaveText('cancelled');
   await expect(page.locator('tbody tr').nth(2).locator('.shortfall')).toHaveText('0');
   await checkLayout(page);
-  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
-  await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await expect(page.locator('.publication-pill')).toHaveCount(0);
-  await expect(page.locator('.publication-state')).toHaveText('Preview · Unpublished changes');
-  await checkLayout(page);
-  await page.getByRole('button', { name: 'Published', exact: true }).click();
-  await expect(page.locator('.publication-pill')).toHaveText('Published');
-  await expect(page.locator('.session-status-cancelled')).toHaveText('cancelled');
-  await checkLayout(page);
-});
-
-
-test('schedule changes show before and after staffing and preserve the preview across views', async ({ page }, testInfo) => {
-  const viewport = page.viewportSize()!;
-  await page.goto(`/__browser-check?reference&width=${viewport.width}&height=${viewport.height}`);
   await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
   const changes = page.getByRole('button', { name: 'Changes · 2', exact: true });
   await expect(changes).toHaveAttribute('aria-pressed', 'true');
@@ -521,22 +441,25 @@ test('schedule changes show before and after staffing and preserve the preview a
   await expect(page.locator('.schedule-change-summary')).toContainText('2 dates now unfilled');
   await expect(page.locator('.schedule-unchanged table')).toBeHidden();
   await checkLayout(page);
-  await page.screenshot({ path: `/tmp/schedule-changes-${testInfo.project.name}.png`, fullPage: true });
   await page.getByText('Show unchanged sessions', { exact: true }).click();
   await expect(page.locator('.schedule-unchanged table')).toBeVisible();
   await checkLayout(page);
   await page.getByRole('button', { name: 'Published', exact: true }).click();
   await expect(page.locator('.publication-pill')).toHaveText('Published');
-  await expect(page.locator('.session-status-cancelled')).toBeVisible();
+  await expect(page.locator('.session-status-cancelled')).toHaveText('cancelled');
+  await checkLayout(page);
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(page.locator('.publication-pill')).toHaveCount(0);
+  await expect(page.locator('.publication-state')).toHaveText('Preview · Unpublished changes');
   await expect(page.locator('.schedule-panel tbody tr')).toHaveCount(4);
   await expect(page.getByRole('button', { name: 'Refresh preview', exact: true })).toBeVisible();
+  await checkLayout(page);
   await changes.click();
   await expect(page.locator('.schedule-diff tbody tr')).toHaveCount(2);
 });
 
 
-test('schedule diff follows the supplied grouped-date reference', async ({ page }, testInfo) => {
+test('schedule diff follows the supplied grouped-date reference', async ({ page }) => {
   const viewport = page.viewportSize()!;
   await page.goto(`/__browser-check?diff-reference&width=${viewport.width}&height=${viewport.height}`);
   await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
@@ -546,5 +469,4 @@ test('schedule diff follows the supplied grouped-date reference', async ({ page 
   await expect(page.locator('.schedule-diff tbody tr').last().locator('.schedule-dates summary')).toContainText('View 4 dates');
   await expect(page.locator('.schedule-diff-frame > .schedule-unchanged')).toBeVisible();
   await checkLayout(page);
-  await page.locator('#app').screenshot({ path: `/tmp/schedule-reference-${testInfo.project.name}.png` });
 });

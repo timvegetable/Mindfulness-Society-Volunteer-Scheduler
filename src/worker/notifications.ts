@@ -12,12 +12,12 @@ const timeRange = (start: string, end: string) => `${timeText(start)}–${timeTe
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /** Describe a committed volunteer change using the same saved snapshot as the mutation. */
-export function volunteerNotification(operation: Operation, payload: unknown, state: Snapshot, user: User, to: string[]): EmailMessage | undefined {
-  if (operation !== 'volunteer.availability.recurring.update' && operation !== 'volunteer.availability.exception.create' && operation !== 'volunteer.assignment.cancel') return;
+export function volunteerNotification(operation: Operation, payload: unknown, state: Snapshot, user: User, to: Array<string>): EmailMessage | undefined {
+  if (operation !== 'volunteer.availability.recurring.update' && operation !== 'volunteer.availability.exception.create' && operation !== 'volunteer.assignment.cancel') {return;}
   const volunteer = state.volunteers.find(item => item.id === user.volunteerId);
-  if (!volunteer) return;
-  const name = volunteer.name.replace(/[\r\n]+/g, ' ').trim();
-  let subject: string, details: string[], nextStep: string;
+  if (!volunteer) {return;}
+  const name = volunteer.name.replaceAll(/[\r\n]+/g, ' ').trim();
+  let subject: string, details: Array<string>, nextStep: string;
   if (operation === 'volunteer.availability.exception.create') {
     const exception = decodePayload(operation, payload);
     subject = `Availability updated: ${name}`;

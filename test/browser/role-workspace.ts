@@ -25,26 +25,26 @@ const dashboard: Pick<Snapshot, 'dataRevision' | 'schedulingInputRevision' | 'se
   recurringAvailability: [{ id: 'synthetic-recurring', volunteerId: volunteer.id, weekday: 1, start: '09:00', end: '17:00', timeZone: zone }],
   availabilityExceptions: [],
 };
-const proposals: Candidate[] = [{ id: 'synthetic-proposal', centerId: center.id, weekday: 1, start: '09:00', end: '10:00', timeZone: zone, requestedStaffCount: 1, status: 'candidate' }];
+const proposals: Array<Candidate> = [{ id: 'synthetic-proposal', centerId: center.id, weekday: 1, start: '09:00', end: '10:00', timeZone: zone, requestedStaffCount: 1, status: 'candidate' }];
 const revisions = () => ({ dataRevision: revision, schedulingInputRevision: revision });
 const coverage = (candidate: Candidate) => ({ volunteers: updated ? [volunteer, { ...volunteer, id: 'second', name: 'Second Example', email: 'second@example.test' }] : [volunteer], requestedCount: candidate.requestedStaffCount, shortfall: Math.max(0, candidate.requestedStaffCount - (updated ? 2 : 1)) });
 const failure = (code: string, message: string) => Response.json({ ok: false, error: { code, message } });
 
 // A UI simulator: no Worker, database, Google, email, or external fetch calls.
 const fixtureFetch: typeof fetch = async (input, init) => {
-  if (input === '/client-config') return Response.json({ oauthClientId: 'synthetic.apps.googleusercontent.com', timeZone: zone });
+  if (input === '/client-config') {return Response.json({ oauthClientId: 'synthetic.apps.googleusercontent.com', timeZone: zone });}
   const latency = Math.min(1000, Math.max(0, Number(new URLSearchParams(location.search).get('latency')) || 0));
-  if (latency) await new Promise(resolve => setTimeout(resolve, latency));
-  if (input !== '/api') throw new Error('The role UI workspace blocks external requests');
-  const request = JSON.parse(String(init?.body));
+  if (latency) {await new Promise(resolve => { setTimeout(resolve, latency); });}
+  if (input !== '/api') {throw new Error('The role UI workspace blocks external requests');}
+  const request = JSON.parse(String(init?.body)) as { operation?: unknown; expectedRevision?: number; payload?: unknown };
   const operation = String(request.operation);
   const allowed = role === 'volunteer'
     ? ['volunteer.dashboard', 'volunteer.availability.recurring.update', 'volunteer.availability.exception.create', 'volunteer.assignment.cancel', 'volunteer.calendar.read', 'volunteer.calendar.enable', 'volunteer.calendar.reset', 'volunteer.calendar.disable']
     : ['center.candidate.read', 'center.candidate.update'];
-  if (operation !== 'session.me' && !allowed.includes(operation)) return failure('FORBIDDEN', 'This operation is not available to this synthetic role.');
+  if (operation !== 'session.me' && !allowed.includes(operation)) {return failure('FORBIDDEN', 'This operation is not available to this synthetic role.');}
   const mutation = !['session.me', 'volunteer.dashboard', 'center.candidate.read', 'volunteer.calendar.read'].includes(operation);
-  if (!mutation) document.querySelector('#read-count')!.textContent = String(++readCount);
-  if (mutation && request.expectedRevision !== revision) return failure('STALE_REVISION', 'Reload before saving changes.');
+  if (!mutation) {document.querySelector('#read-count')!.textContent = String(++readCount);}
+  if (mutation && request.expectedRevision !== revision) {return failure('STALE_REVISION', 'Reload before saving changes.');}
   let data: object;
   switch (operation) {
     case 'session.me':
@@ -63,7 +63,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
     case 'volunteer.assignment.cancel': {
       const payload = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload);
       const assignment = dashboard.assignments.find(row => row.id === payload.assignmentId);
-      if (!assignment || assignment.status !== 'assigned') return failure('NOT_FOUND', 'Assignment not found.');
+      if (!assignment || assignment.status !== 'assigned') {return failure('NOT_FOUND', 'Assignment not found.');}
       assignment.status = 'cancelled';
       const exception = { id: id(), volunteerId: volunteer.id, date: session.date, kind: 'unavailable' as const, start: session.start, end: session.end, timeZone: zone, reason: payload.reason };
       dashboard.availabilityExceptions.push(exception);
@@ -83,11 +83,11 @@ const fixtureFetch: typeof fetch = async (input, init) => {
     case 'center.candidate.read': data = { centers: [center], candidates: proposals.map(candidate => ({ candidate, coverage: coverage(candidate) })) }; break;
     case 'center.candidate.update': {
       const payload = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload);
-      if (payload.centerId && payload.centerId !== center.id) return failure('FORBIDDEN', 'This center is outside your synthetic role.');
+      if (payload.centerId && payload.centerId !== center.id) {return failure('FORBIDDEN', 'This center is outside your synthetic role.');}
       let candidate = payload.candidateId ? proposals.find(row => row.id === payload.candidateId) : undefined;
-      if (payload.candidateId && !candidate) return failure('NOT_FOUND', 'Proposal not found.');
+      if (payload.candidateId && !candidate) {return failure('NOT_FOUND', 'Proposal not found.');}
       if (candidate) {
-        if (candidate.status !== 'candidate') return failure('CONFLICT', 'Only unconfirmed proposals can be edited.');
+        if (candidate.status !== 'candidate') {return failure('CONFLICT', 'Only unconfirmed proposals can be edited.');}
         const { candidateId: _candidateId, ...changes } = payload;
         Object.assign(candidate, changes);
       } else {
@@ -98,7 +98,7 @@ const fixtureFetch: typeof fetch = async (input, init) => {
     }
     default: return failure('INVALID_REQUEST', 'Unsupported UI simulator operation.');
   }
-  if (mutation) revision++;
+  if (mutation) {revision++;}
   return Response.json({ ok: true, data: { ...data, ...revisions() } });
 };
 

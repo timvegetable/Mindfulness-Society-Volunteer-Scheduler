@@ -4,18 +4,19 @@ import { resultSchemas } from '../../src/shared/api/schemas';
 import { readSchedule } from '../../src/worker/scheduleRead/reader';
 import { makeReadTickets } from '../../src/worker/scheduleRead/tickets';
 import { executeCommit, prepareScheduleBackfill } from '../../src/worker/repositories/database';
-import { createApplication, addPublishedFixture, success, type Application } from '../helpers/application';
+import { createApplication, addPublishedFixture, success } from '../helpers/application';
+import type { Application } from '../helpers/application';
 
 const secret = 'ab'.repeat(32);
 const envConfig = { SCHEDULE_READ_MODE: 'enabled' as const, SCHEDULE_READ_KEY: secret,
   SCHEDULE_READ_AUDIENCE: 'synthetic', OAUTH_CLIENT_ID: 'client' };
 const tickets = makeReadTickets({ secret, audience: 'synthetic:client' });
-const applications: Application[] = [];
+const applications: Array<Application> = [];
 const applicationReadTime = Date.parse('2026-10-04T12:00:00.000Z');
 afterEach(async () => { await Promise.all(applications.splice(0).map(app => app.dispose())); });
 async function application(published = true) {
   const app = await createApplication({ scheduleReads: true }); applications.push(app);
-  if (published) await addPublishedFixture(app);
+  if (published) {await addPublishedFixture(app);}
   await executeCommit(app.db, await prepareScheduleBackfill(app.db));
   return app;
 }
@@ -168,6 +169,6 @@ describe('prepared schedule public read workflow', () => {
     await executeCommit(app.db, await prepareScheduleBackfill(app.db));
     expect(await view(app)).toEqual(success(await app.request('admin.schedule.read')));
     const sizes = await app.db.prepare('SELECT MAX(length(body)) AS maximum,COUNT(*) AS parts FROM schedule_read_parts').first<{ maximum: number; parts: number }>();
-    expect(sizes!.maximum).toBeLessThanOrEqual(16384); expect(sizes!.parts).toBeGreaterThan(16);
+    expect(sizes!.maximum).toBeLessThanOrEqual(16_384); expect(sizes!.parts).toBeGreaterThan(16);
   });
 });

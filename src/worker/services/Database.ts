@@ -3,7 +3,8 @@ import type { Operation } from '../../shared/api/operations';
 import { AppError } from '../../shared/api/errors';
 import type { Snapshot, VolunteerChange, VolunteerChangeCursor } from '../../shared/domain/models';
 import { readVolunteerChangePage } from '../repositories/volunteerChanges';
-import { commit, findIdempotency, readSnapshot, readOperationSnapshot, readSynchronizationSnapshot, readSynchronizationHead, readSynchronizationCheck, storageError, type SynchronizationCheck, type CommitInput, type IdempotencyKey, type IdempotencyRecord } from '../repositories/database';
+import { commit, findIdempotency, readSnapshot, readOperationSnapshot, readSynchronizationSnapshot, readSynchronizationHead, readSynchronizationCheck, storageError } from '../repositories/database';
+import type { SynchronizationCheck, CommitInput, IdempotencyKey, IdempotencyRecord } from '../repositories/database';
 
 export { schedulingInputsChanged } from '../repositories/database';
 export type { CommitInput, IdempotencyKey, IdempotencyRecord } from '../repositories/database';
@@ -14,7 +15,7 @@ export interface DatabaseService {
   readonly readSynchronizationCheck?: (key: IdempotencyKey, now: string) => Effect.Effect<SynchronizationCheck, AppError>;
   readonly readSynchronizationHead?: Effect.Effect<Snapshot, AppError>;
   readonly readSynchronization?: Effect.Effect<Snapshot, AppError>;
-  readonly readVolunteerChanges: (before: VolunteerChangeCursor | null) => Effect.Effect<{ changes: VolunteerChange[]; older: VolunteerChangeCursor | null }, AppError>;
+  readonly readVolunteerChanges: (before: VolunteerChangeCursor | null) => Effect.Effect<{ changes: Array<VolunteerChange>; older: VolunteerChangeCursor | null }, AppError>;
   readonly findIdempotency: (key: IdempotencyKey, now: string) => Effect.Effect<IdempotencyRecord | null, AppError>;
   readonly commit: (input: CommitInput) => Effect.Effect<void, AppError>;
 }

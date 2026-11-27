@@ -1,7 +1,9 @@
-import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
+import { createLocalJWKSet, jwtVerify } from 'jose';
+import type { JSONWebKeySet } from 'jose';
 import { AppError } from '../../shared/api/errors';
 import { isEmailAddress } from '../../shared/domain/email';
-import { readBoundedText, type Fetch } from './http';
+import { readBoundedText } from './http';
+import type { Fetch } from './http';
 export interface VerifiedIdentity { email: string; expiresAt: number }
 const GOOGLE_JWKS = 'https://www.googleapis.com/oauth2/v3/certs';
 
@@ -12,11 +14,11 @@ export function makeGoogleVerifier(config: { audience: string; fetch: Fetch; now
   let cached: { keys: ReturnType<typeof createLocalJWKSet>; expiresAt: number } | undefined;
   let pending: Promise<ReturnType<typeof createLocalJWKSet>> | undefined;
   async function signingKeys() {
-    if (cached && cached.expiresAt > config.now()) return cached.keys;
-    if (pending) return pending;
+    if (cached && cached.expiresAt > config.now()) {return cached.keys;}
+    if (pending) {return pending;}
     pending = (async () => {
       const response = await fetcher(GOOGLE_JWKS, { headers: { Accept: 'application/json' } });
-      if (!response.ok) throw new Error('Signing keys unavailable');
+      if (!response.ok) {throw new Error('Signing keys unavailable');}
       const keys = createLocalJWKSet(JSON.parse(await readBoundedText(response, 256 * 1024)) as JSONWebKeySet);
       const control = response.headers.get('cache-control') ?? '';
       const maxAge = /(?:^|,)\s*max-age\s*=\s*"?(\d+)"?/i.exec(control)?.[1];
@@ -34,7 +36,7 @@ export function makeGoogleVerifier(config: { audience: string; fetch: Fetch; now
   }
   return async (credential: string): Promise<VerifiedIdentity> => {
     try {
-        if (!credential || credential.length > 32_768 || !config.audience) throw new Error('Invalid credential');
+        if (!credential || credential.length > 32_768 || !config.audience) {throw new Error('Invalid credential');}
         const { payload } = await jwtVerify(credential, await signingKeys(), {
           issuer: ['accounts.google.com', 'https://accounts.google.com'],
           audience: config.audience,
@@ -45,7 +47,7 @@ export function makeGoogleVerifier(config: { audience: string; fetch: Fetch; now
         if (payload.email_verified !== true || typeof payload.email !== 'string' || !isEmailAddress(payload.email.trim())) {
           throw new Error('Verified email required');
         }
-        if (!Number.isSafeInteger(payload.exp)) throw new Error('Invalid expiration');
+        if (!Number.isSafeInteger(payload.exp)) {throw new Error('Invalid expiration');}
         return { email: payload.email.trim().toLowerCase(), expiresAt: payload.exp! };
     } catch { throw new AppError('UNAUTHORIZED', 'A valid Google sign-in credential is required.'); }
   };

@@ -1,15 +1,16 @@
 import type { Snapshot, StagedParticipant } from '../../shared/domain/models';
 
 type TableKey = Exclude<keyof Snapshot, 'dataRevision' | 'schedulingInputRevision' | 'synchronizedDataRevision' | 'synchronizedSourceHash'>;
+type SnapshotRow = Snapshot[TableKey][number];
 type SqlValue = string | number | null;
 
 interface Table {
   key: TableKey;
   name: string;
-  columns: readonly string[];
-  properties: readonly string[];
-  json?: readonly string[];
-  booleans?: readonly string[];
+  columns: ReadonlyArray<string>;
+  properties: ReadonlyArray<string>;
+  json?: ReadonlyArray<string>;
+  booleans?: ReadonlyArray<string>;
   schedulingInput?: boolean;
 }
 
@@ -19,7 +20,7 @@ function table(key: TableKey, name: string, columns: string, extra: Omit<Table, 
 }
 
 /** Parent tables precede their children, so inserts preserve foreign keys. */
-export const tables: readonly Table[] = [
+export const tables: ReadonlyArray<Table> = [
   table('centers', 'centers', 'id name active created_at updated_at', { booleans: ['active'] }),
   table('volunteers', 'volunteers', 'id name email lifecycle_status interview_status readiness_rank source created_at updated_at', { schedulingInput: true }),
   table('users', 'users', 'id email roles volunteer_id center_ids active', { json: ['roles', 'center_ids'], booleans: ['active'] }),
@@ -38,12 +39,12 @@ export const tables: readonly Table[] = [
 ];
 
 function property(column: string): string {
-  if (column === 'start_time') return 'start';
-  if (column === 'end_time') return 'end';
-  return column.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  if (column === 'start_time') {return 'start';}
+  if (column === 'end_time') {return 'end';}
+  return column.replaceAll(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
-function restoreLegacyShortfalls(rows: unknown[]): unknown[] {
+function restoreLegacyShortfalls(rows: Array<unknown>): Array<unknown> {
   return rows.map(item => {
     if (typeof item === 'object' && item !== null && 'unfilled' in item && !('missing' in item)) {
       const { unfilled, ...fields } = item;
@@ -53,9 +54,9 @@ function restoreLegacyShortfalls(rows: unknown[]): unknown[] {
   });
 }
 
-export function restoreLegacyParticipants(rows: unknown[]): unknown[] {
-  const participants = new Map<string, Omit<StagedParticipant, 'intervals'> & { intervals: unknown[] }>();
-  const restored: unknown[] = [];
+export function restoreLegacyParticipants(rows: Array<unknown>): Array<unknown> {
+  const participants = new Map<string, Omit<StagedParticipant, 'intervals'> & { intervals: Array<unknown> }>();
+  const restored: Array<unknown> = [];
   for (const row of rows) {
     if (typeof row !== 'object' || row === null || 'intervals' in row
       || !('id' in row) || typeof row.id !== 'string'
@@ -82,7 +83,7 @@ export function restoreLegacyParticipants(rows: unknown[]): unknown[] {
 const projections = new Map<Table, string>();
 export function rowProjection(table: Table): string {
   const cached = projections.get(table);
-  if (cached) return cached;
+  if (cached) {return cached;}
   const fields = table.columns.flatMap((column, index) => {
     const value = table.json?.includes(column) ? `json(CASE WHEN json_valid(COALESCE(${column},'[]')) THEN COALESCE(${column},'[]') ELSE '' END)`
       : table.booleans?.includes(column) ? `json(CASE WHEN ${column}=1 THEN 'true' ELSE 'false' END)` : column;
@@ -94,29 +95,29 @@ export function rowProjection(table: Table): string {
 }
 
 export function decodeProjectedRow(table: Table, body: unknown): Record<string, unknown> {
-  if (typeof body !== 'string') throw new Error('Missing stored record');
+  if (typeof body !== 'string') {throw new Error('Missing stored record');}
   return restoreProjectedRow(table, JSON.parse(body) as Record<string, unknown>);
 }
 
 function restoreProjectedRow(table: Table, row: Record<string, unknown>): Record<string, unknown> {
-  if (table.key === 'imports' && Array.isArray(row.stagedAvailability)) row.stagedAvailability = restoreLegacyParticipants(row.stagedAvailability);
+  if (table.key === 'imports' && Array.isArray(row.stagedAvailability)) {row.stagedAvailability = restoreLegacyParticipants(row.stagedAvailability);}
   if (table.key === 'schedulingRuns' && Array.isArray(row.shortfalls)) {
     row.shortfalls = restoreLegacyShortfalls(row.shortfalls);
   }
   return row;
 }
 
-export function encodeRow(table: Table, row: object): SqlValue[] {
-  const fields = row as Record<string, unknown>;
+export function encodeRow(table: Table, row: SnapshotRow): Array<SqlValue> {
+  const fields = new Map<string, unknown>(Object.entries(row));
   return table.columns.map((column, index) => {
-    const value = fields[table.properties[index]!];
-    if (table.json?.includes(column)) return JSON.stringify(value ?? []);
-    if (table.booleans?.includes(column)) return value ? 1 : 0;
-    if (value == null) return null;
+    const value = fields.get(table.properties[index]!);
+    if (table.json?.includes(column)) {return JSON.stringify(value ?? []);}
+    if (table.booleans?.includes(column)) {return value ? 1 : 0;}
+    if (value === null || value === undefined) {return null;}
     // One UTF-8 storage boundary: native bindings otherwise replace lone UTF-16
     // surrogates differently from the prepared JSON projection. Valid pairs stay intact.
-    if (typeof value === 'string') return value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
-    if (typeof value === 'number') return value;
+    if (typeof value === 'string') {return value.replaceAll(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');}
+    if (typeof value === 'number') {return value;}
     throw new Error(`Unexpected storage value in ${table.name}.${column}`);
   });
 }
@@ -125,7 +126,7 @@ export function encodeRow(table: Table, row: object): SqlValue[] {
  * Prepared views run before commit, when newly created optional fields may still
  * be absent; storage encodes those fields as null.
  */
-export function projectWrittenRows(table: Table, rows: readonly object[]): Record<string, unknown>[] {
+export function projectWrittenRows(table: Table, rows: ReadonlyArray<SnapshotRow>): Array<Record<string, unknown>> {
   const encoder = new TextEncoder();
   return rows.map(row => {
     const values = encodeRow(table, row);
@@ -138,26 +139,26 @@ export function projectWrittenRows(table: Table, rows: readonly object[]): Recor
     return { row: restoreProjectedRow(table, projected), order: encoder.encode(String(projected.id)) };
   }).sort((a, b) => {
     for (let i = 0; i < Math.min(a.order.length, b.order.length); i++) {
-      if (a.order[i] !== b.order[i]) return a.order[i]! - b.order[i]!;
+      if (a.order[i] !== b.order[i]) {return a.order[i]! - b.order[i]!;}
     }
     return a.order.length - b.order.length;
   }).map(item => item.row);
 }
 
-export function tableDiff(table: Table, before: Snapshot, after: Snapshot): { removed: string[]; changed: SqlValue[][] } {
+export function tableDiff(table: Table, before: Snapshot, after: Snapshot): { removed: Array<string>; changed: Array<Array<SqlValue>> } {
   // Shared rows belong to immutable portions of the snapshot. Only changed rows
   // need SQL encoding; nested changes in cloned mutation snapshots still compare by value.
-  if (before[table.key] === after[table.key]) return { removed: [], changed: [] };
+  if (before[table.key] === after[table.key]) {return { removed: [], changed: [] };}
   const previous = new Map(before[table.key].map(row => [row.id, row]));
   const next = new Map(after[table.key].map(row => [row.id, row]));
-  if (next.size !== after[table.key].length) throw new Error(`Duplicate IDs in ${table.name}`);
+  if (next.size !== after[table.key].length) {throw new Error(`Duplicate IDs in ${table.name}`);}
   const removed = [...previous.keys()].filter(id => !next.has(id));
-  const changed: SqlValue[][] = [];
+  const changed: Array<Array<SqlValue>> = [];
   for (const [id, row] of next) {
     const old = previous.get(id);
-    if (old === row) continue;
+    if (old === row) {continue;}
     const values = encodeRow(table, row);
-    if (!old || JSON.stringify(encodeRow(table, old)) !== JSON.stringify(values)) changed.push(values);
+    if (!old || JSON.stringify(encodeRow(table, old)) !== JSON.stringify(values)) {changed.push(values);}
   }
   return { removed, changed };
 }

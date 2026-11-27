@@ -12,62 +12,60 @@ const locationMarker =
 
 interface ParentheticalSuffix {
   teacher: string;
-  groups: string[];
+  groups: Array<string>;
 }
 
 function parentheticalSuffix(value: string): ParentheticalSuffix | undefined {
   const firstGroup = value.indexOf("(");
   const teacher = (firstGroup < 0 ? value : value.slice(0, firstGroup)).trim();
-  if (!teacher) return undefined;
-  if (firstGroup < 0) return { teacher, groups: [] };
+  if (!teacher) {return undefined;}
+  if (firstGroup < 0) {return { teacher, groups: [] };}
 
-  const groups: string[] = [];
+  const groups: Array<string> = [];
   let cursor = firstGroup;
   while (cursor < value.length) {
-    while (/\s/.test(value[cursor] ?? "")) cursor++;
-    if (cursor === value.length) break;
-    if (value[cursor] !== "(") return undefined;
+    while (/\s/.test(value[cursor] ?? "")) {cursor++;}
+    if (cursor === value.length) {break;}
+    if (value[cursor] !== "(") {return undefined;}
 
     const start = cursor + 1;
     let depth = 1;
     cursor++;
     while (cursor < value.length && depth > 0) {
-      if (value[cursor] === "(") depth++;
-      else if (value[cursor] === ")") depth--;
+      if (value[cursor] === "(") {depth++;}
+      else if (value[cursor] === ")") {depth--;}
       cursor++;
     }
-    if (depth !== 0) return undefined;
+    if (depth !== 0) {return undefined;}
     const group = value.slice(start, cursor - 1).trim();
-    if (!group) return undefined;
+    if (!group) {return undefined;}
     groups.push(group);
   }
   return groups.length ? { teacher, groups } : undefined;
 }
 
-function labelledSection(groups: readonly string[]): {
+function labelledSection(groups: ReadonlyArray<string>): {
   valid: boolean;
   section?: string;
 } {
   const details = groups.join(" ");
-  const groupRanges: { text: string; start: number; end: number }[] = [];
+  const groupRanges: Array<{ text: string; start: number; end: number }> = [];
   let offset = 0;
   for (const [index, text] of groups.entries()) {
-    if (index) offset++;
+    if (index) {offset++;}
     groupRanges.push({ text, start: offset, end: offset + text.length });
     offset += text.length;
   }
   const labels = [...details.matchAll(sectionLabel)];
   const sectionMatches = [...details.matchAll(sectionNumber)];
-  const values = sectionMatches
-    .map((match) => match[1])
-    .filter((value): value is string => value !== undefined);
+  const values = sectionMatches.flatMap((match) => match[1] === undefined ? [] : [match[1]]);
   const uniqueValues = [...new Set(values)];
   if (values.length !== labels.length || uniqueValues.length > 1)
-    return { valid: false };
+    {return { valid: false };}
 
   const sectionRanges = sectionMatches.flatMap((match) => {
     const section = match[1];
-    if (section === undefined || match.index === undefined) return [];
+    if (section === undefined || match.index === undefined) {return [];}
     const start = match.index + match[0].lastIndexOf(section);
     return [[start, start + section.length]];
   });
@@ -80,7 +78,7 @@ function labelledSection(groups: readonly string[]): {
           start === sectionStart && end === sectionEnd,
       )
     )
-      continue;
+      {continue;}
     const group = groupRanges.find(
       (range) => start >= range.start && end <= range.end,
     );
@@ -88,31 +86,31 @@ function labelledSection(groups: readonly string[]): {
       !group ||
       !locationMarker.test(group.text.slice(0, start - group.start))
     )
-      return { valid: false };
+      {return { valid: false };}
   }
   return { valid: true, section: uniqueValues[0] };
 }
 
 function unlabelledDepartmentSection(
-  groups: readonly string[],
+  groups: ReadonlyArray<string>,
 ): string | undefined {
   // This legacy shape pairs a department code and four-digit section with a
   // three-word descriptive suffix. Requiring both groups avoids guessing from
   // unrelated numeric room or location details.
-  if (groups.length !== 2) return undefined;
+  if (groups.length !== 2) {return undefined;}
 
   const codeGroups = groups.flatMap((group, index) => {
     const match = /^\s*([A-Z]{3})\s+(\d{4})\s*$/.exec(group);
     return match?.[2] ? [{ index, section: match[2] }] : [];
   });
-  if (codeGroups.length !== 1) return undefined;
-  if (/\b(?:section|sec\.?)\b/i.test(groups.join(" "))) return undefined;
+  if (codeGroups.length !== 1) {return undefined;}
+  if (/\b(?:section|sec\.?)\b/i.test(groups.join(" "))) {return undefined;}
 
   const otherGroup = groups[1 - codeGroups[0]!.index];
-  if (!otherGroup || /\d/.test(otherGroup)) return undefined;
+  if (!otherGroup || /\d/.test(otherGroup)) {return undefined;}
   const words = otherGroup.match(/\p{L}+/gu) ?? [];
   if (words.length !== 3 || (otherGroup.match(/,/g) ?? []).length !== 1)
-    return undefined;
+    {return undefined;}
 
   return codeGroups[0]!.section;
 }
@@ -137,14 +135,14 @@ export function formatUniv100Label(session: Pick<Session, "title">): string {
   const courseMatch = courseTitle.exec(session.title);
   if (courseMatch) {
     const courseDetails = courseMatch[2];
-    if (courseDetails === undefined) return session.title;
+    if (courseDetails === undefined) {return session.title;}
     const teacherAndDetails = parentheticalSuffix(courseDetails);
     if (!teacherAndDetails || !recognizableTeacher(teacherAndDetails.teacher))
-      return session.title;
+      {return session.title;}
     const detailsSection = labelledSection(teacherAndDetails.groups);
     const courseSection = courseMatch[1];
     if (!detailsSection.valid) {
-      if (courseSection) return session.title;
+      if (courseSection) {return session.title;}
       const legacySection = unlabelledDepartmentSection(
         teacherAndDetails.groups,
       );
@@ -157,7 +155,7 @@ export function formatUniv100Label(session: Pick<Session, "title">): string {
       detailsSection.section &&
       courseSection !== detailsSection.section
     )
-      return session.title;
+      {return session.title;}
     return label(
       teacherAndDetails.teacher,
       courseSection ?? detailsSection.section,
@@ -171,8 +169,8 @@ export function formatUniv100Label(session: Pick<Session, "title">): string {
     !recognizableTeacher(teacherAndDetails.teacher) ||
     teacherAndDetails.groups.some((group) => !metadataMarker.test(group))
   )
-    return session.title;
+    {return session.title;}
   const detailsSection = labelledSection(teacherAndDetails.groups);
-  if (!detailsSection.valid) return session.title;
+  if (!detailsSection.valid) {return session.title;}
   return label(teacherAndDetails.teacher, detailsSection.section);
 }

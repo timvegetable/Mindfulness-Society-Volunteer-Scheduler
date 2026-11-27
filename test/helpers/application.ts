@@ -1,17 +1,31 @@
 import { readFile } from 'node:fs/promises';
 import { Effect, Layer } from 'effect';
 import { dispatchResponse } from '../../src/worker/api/dispatch';
-import { testConfig } from '../../src/worker/config';
+import type { AppConfig } from '../../src/worker/config';
 import { AppError } from '../../src/shared/api/errors';
-import { isMutation, type Operation } from '../../src/shared/api/operations';
+import { isMutation } from '../../src/shared/api/operations';
+import type { Operation } from '../../src/shared/api/operations';
 import type { ResultOf } from '../../src/shared/api/schemas';
+import { applicationTimeZone } from '../../src/shared/domain/models';
 import { Database } from '../../src/worker/services/Database';
 import { AuthService } from '../../src/worker/services/AuthService';
 import { Clock } from '../../src/worker/services/Clock';
-import { sequentialIds } from '../../src/worker/services/IdGenerator';
-import { EmailService, type EmailMessage } from '../../src/worker/services/EmailService';
+import { IdGenerator } from '../../src/worker/services/IdGenerator';
+import { EmailService } from '../../src/worker/services/EmailService';
+import type { EmailMessage } from '../../src/worker/services/EmailService';
 import { WhenIsGoodClient } from '../../src/worker/services/WhenIsGoodClient';
 import { createTestDatabase } from './database';
+
+export const testConfig: AppConfig = {
+  timeZone: applicationTimeZone, displayIncrementMinutes: 30,
+  operatingHoursStart: '09:00', operatingHoursEnd: '21:00',
+  oauthClientId: 'test-client', adminEmails: ['admin@example.invalid'],
+  calendarTokenKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+};
+function sequentialIds(prefix = 'test') {
+  let sequence = 0;
+  return Layer.succeed(IdGenerator, { next: Effect.sync(() => `${prefix}-${++sequence}`) });
+}
 
 export type Actor = 'volunteer' | 'contact' | 'admin' | 'multi' | 'inactive' | 'missing';
 export type ApiResult<O extends Operation> = { ok: true; data: ResultOf<O> } | { ok: false; error: { code: string; message: string } };
@@ -19,13 +33,13 @@ const emails: Record<Actor, string> = { volunteer: 'alex@example.test', contact:
 export const interval = { weekday: 1, start: '09:00', end: '17:00', timeZone: 'America/New_York' };
 export const candidateInput = { centerId: 'center-2', weekday: 1, start: '12:00', end: '13:00', timeZone: 'America/New_York', requestedStaffCount: 1 };
 export function success<O extends Operation>(result: ApiResult<O>): ResultOf<O> {
-  if (!result.ok) throw new Error(`Expected success, received ${result.error.code}: ${result.error.message}`);
+  if (!result.ok) {throw new Error(`Expected success, received ${result.error.code}: ${result.error.message}`);}
   return result.data;
 }
 export async function createApplication(options: { scheduleReads?: boolean; emailFails?: boolean; fetchFails?: boolean; fixture?: string; instant?: string; fetchResults?: () => Promise<string> } = {}) {
   const local = await createTestDatabase({ scheduleReads: options.scheduleReads });
-  const notifications: EmailMessage[] = [];
-  const fetches: string[] = [];
+  const notifications: Array<EmailMessage> = [];
+  const fetches: Array<string> = [];
   let html = await readFile(new URL(`../fixtures/${options.fixture ?? 'import-normal.html'}`, import.meta.url), 'utf8');
   let sequence = 0;
   let now = new Date(options.instant ?? '2026-10-04T12:00:00.000Z');
@@ -38,11 +52,11 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
     Layer.succeed(Clock, { now: Effect.sync(() => new Date(now)) }), sequentialIds('workflow'),
     Layer.succeed(EmailService, { send: message => Effect.gen(function* () {
       notifications.push(message);
-      if (options.emailFails) yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synthetic email failure.'));
+      if (options.emailFails) {yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synthetic email failure.'));}
     }) }),
     Layer.succeed(WhenIsGoodClient, { fetchResults: resultsCode => Effect.gen(function* () {
       fetches.push(resultsCode);
-      if (fetchFails) return yield* Effect.fail(new AppError('INVALID_REQUEST', 'Synthetic fetch failure.'));
+      if (fetchFails) {return yield* Effect.fail(new AppError('INVALID_REQUEST', 'Synthetic fetch failure.'));}
       return options.fetchResults ? yield* Effect.tryPromise({ try: options.fetchResults, catch: () => new AppError('INVALID_REQUEST', 'Synthetic fetch failure.') }) : html;
     }) }),
   );
@@ -51,7 +65,9 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
   }
   async function request<O extends Operation>(operation: O, payload: unknown = {}, actor: Actor = 'admin', metadata: { expectedRevision?: number; idempotencyKey?: string } = {}): Promise<ApiResult<O>> {
     const revision = (await Effect.runPromise(local.service.read)).dataRevision;
-    const raw = { operation, payload, credential: actor, ...(isMutation(operation) ? { expectedRevision: revision, idempotencyKey: `request-${++sequence}` } : {}), ...metadata };
+    const raw = isMutation(operation)
+      ? { operation, payload, credential: actor, expectedRevision: revision, idempotencyKey: `request-${++sequence}`, ...metadata }
+      : { operation, payload, credential: actor, ...metadata };
     return JSON.parse(await rawRequest(raw)) as ApiResult<O>;
   }
   return { ...local, layer, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };

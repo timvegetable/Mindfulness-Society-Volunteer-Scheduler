@@ -21,7 +21,7 @@ export const mutatingOperations = new Set<Operation>([
   'admin.center.candidate.confirm', 'admin.volunteer.update', 'admin.volunteer.create', 'admin.volunteer.remove',
 ]);
 export function isMutation(operation: Operation): boolean { return mutatingOperations.has(operation); }
-export const operationRoles: Record<Operation, readonly Role[]> = {
+export const operationRoles: Record<Operation, ReadonlyArray<Role>> = {
   'admin.sync.read': ['administrator'], 'admin.sync.now': ['administrator'],
   'session.me': ['volunteer', 'center-contact', 'administrator'],
   'volunteer.dashboard': ['volunteer'],

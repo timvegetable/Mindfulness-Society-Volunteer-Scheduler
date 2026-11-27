@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { build, preview } from 'vite';
 
 // Playwright supplies its validated port; this process never takes over the interactive preview.
-if (!process.env.BROWSER_TEST_PORT) throw new Error('Start this server with npm run test:browser.');
+if (!process.env.BROWSER_TEST_PORT) {throw new Error('Start this server with npm run test:browser.');}
 const port = Number(process.env.BROWSER_TEST_PORT);
 const directory = await mkdtemp(join(tmpdir(), 'scheduler-browser-test-'));
 // Vite also handles shutdown signals; synchronous exit cleanup runs whichever handler exits first.
@@ -13,11 +13,11 @@ process.on('exit', () => { rmSync(directory, { recursive: true, force: true }); 
 let server;
 let stopping = false;
 async function stop(code) {
-  if (stopping) return;
+  if (stopping) {return;}
   stopping = true;
   if (server) {
     server.httpServer.closeAllConnections();
-    await new Promise(resolve => server.httpServer.close(resolve));
+    await new Promise(resolve => { server.httpServer.close(resolve); });
   }
   process.exit(code);
 }

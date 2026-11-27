@@ -19,9 +19,9 @@ function makeTickets(options: TicketOptions, protocol: Protocol): ReadTickets {
   const tokens = makeSignedTokens(options, protocol.version);
   return {
     async issue(user, googleExpiry, now) {
-      if (!Number.isSafeInteger(now) || now < 0) throw denied();
+      if (!Number.isSafeInteger(now) || now < 0) {throw denied();}
       const iat = Math.floor(now / 1000);
-      if (!Number.isSafeInteger(googleExpiry) || googleExpiry <= iat || !user.id || !user.email.trim()) throw denied();
+      if (!Number.isSafeInteger(googleExpiry) || googleExpiry <= iat || !user.id || !user.email.trim()) {throw denied();}
       const exp = Math.min(googleExpiry, iat + lifetime);
       const credential = await tokens.sign({ iss: protocol.issuer, aud: options.audience, purpose: protocol.purpose,
         sub: user.id, email: user.email.trim().toLowerCase(), iat, exp });
@@ -29,15 +29,13 @@ function makeTickets(options: TicketOptions, protocol: Protocol): ReadTickets {
     },
     async verify(credential, now) {
       try {
-        const claims = await tokens.verify(credential, now);
-        if (typeof claims !== 'object' || claims === null || Array.isArray(claims)) throw denied();
-        const c = claims as Record<string, unknown>;
+        const c = await tokens.verify(credential, now);
         if (Object.keys(c).sort().join(',') !== 'aud,email,exp,iat,iss,purpose,sub'
           || c.iss !== protocol.issuer || c.aud !== options.audience || c.purpose !== protocol.purpose
           || typeof c.sub !== 'string' || !c.sub || typeof c.email !== 'string' || !c.email
           || c.email !== c.email.trim().toLowerCase() || !Number.isSafeInteger(c.iat) || !Number.isSafeInteger(c.exp)
           || (c.iat as number) > Math.floor(now / 1000) || (c.exp as number) <= now / 1000
-          || (c.exp as number) <= (c.iat as number) || (c.exp as number) - (c.iat as number) > lifetime) throw denied();
+          || (c.exp as number) <= (c.iat as number) || (c.exp as number) - (c.iat as number) > lifetime) {throw denied();}
         return { accountId: c.sub, email: c.email, expiresAt: (c.exp as number) * 1000 };
       } catch { throw denied(); }
     },

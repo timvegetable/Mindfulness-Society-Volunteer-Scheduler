@@ -5,20 +5,23 @@ export async function readBoundedText(response: Response, maxBytes: number): Pro
     await response.body?.cancel();
     throw new Error('Response exceeds size limit');
   }
-  if (!response.body) return '';
+  if (!response.body) {return '';}
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const chunks: Array<Uint8Array> = [];
   let size = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
+      const read = await reader.read();
+      if (read.done) {break;}
+      const value: unknown = read.value;
+      if (!ArrayBuffer.isView(value)) {throw new Error('Unexpected stream chunk');}
+      const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      size += chunk.byteLength;
       if (size > maxBytes) {
         await reader.cancel();
         throw new Error('Response exceeds size limit');
       }
-      chunks.push(value);
+      chunks.push(chunk);
     }
   } finally {
     reader.releaseLock();

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { operations } from '../../src/shared/api/operations';
 import { ErrorEnvelopeSchema, payloadSchemas, RequestEnvelopeSchema, resultSchemas } from '../../src/shared/api/schemas';
 
+const accepted = (decode: (value: unknown) => void, value: unknown) => { try { decode(value); return true; } catch { return false; } };
+
 const weekly = { weekday: 1, start: '09:00', end: '12:00', timeZone: 'America/New_York' };
 const volunteer = { id: 'v1', name: 'Volunteer', email: 'v@example.test', lifecycleStatus: 'active', interviewStatus: 'complete', readinessRank: 1 };
 const center = { id: 'c1', name: 'Center', active: true };
@@ -65,26 +67,25 @@ describe('shared API schemas', () => {
     expect(() => Schema.decodeUnknownSync(resultSchemas[operation])(results[operation])).toThrow();
   });
   it.each(operations)('%s preserves boundary validation when nested values are corrupted', operation => {
-    const compare = (fixture: unknown, fast: (value: unknown) => unknown, original: (value: unknown) => unknown) => {
-      const paths: (string | number)[][] = [];
-      function visit(value: unknown, path: (string | number)[]) {
+    const compare = (fixture: unknown, fast: (value: unknown) => void, original: (value: unknown) => void) => {
+      const paths: Array<Array<string | number>> = [];
+      function visit(value: unknown, path: Array<string | number>) {
         paths.push(path);
         if (value !== null && typeof value === 'object') {
-          for (const [key, child] of Object.entries(value)) visit(child, [...path, Array.isArray(value) ? Number(key) : key]);
+          for (const [key, child] of Object.entries(value)) {visit(child, [...path, Array.isArray(value) ? Number(key) : key]);}
         }
       }
       visit(fixture, []);
-      const accepted = (decode: (value: unknown) => unknown, value: unknown) => { try { decode(value); return true; } catch { return false; } };
-      for (const path of paths) for (const replacement of [null, undefined, false, -1, 1.5, NaN, Infinity, 'invalid', '2026-02-30', {}, [], [undefined], Array(1), { privateField: true }]) {
+      for (const path of paths) {for (const replacement of [null, undefined, false, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 'invalid', '2026-02-30', {}, [], [undefined], Array(1), { privateField: true }]) {
         let value: unknown = replacement;
         if (path.length) {
           value = structuredClone(fixture);
           let parent = value as Record<string | number, unknown>;
-          for (const key of path.slice(0, -1)) parent = parent[key] as Record<string | number, unknown>;
+          for (const key of path.slice(0, -1)) {parent = parent[key] as Record<string | number, unknown>;}
           parent[path.at(-1)!] = replacement;
         }
         expect(accepted(fast, value), `${operation} ${path.join('.')}`).toBe(accepted(original, value));
-      }
+      }}
     };
     compare({ ...results[operation], dataRevision: 2, schedulingInputRevision: 1 },
       value => decodeResult(operation, value), Schema.decodeUnknownSync(resultSchemas[operation]));
@@ -98,7 +99,7 @@ describe('shared API schemas', () => {
     expect(decodeRequest(request)).toEqual(request);
     for (const key of Object.keys(request)) {
       const missing = { ...request } as Record<string, unknown>; delete missing[key];
-      const accepts = (fn: (value: unknown) => unknown) => { try { fn(missing); return true; } catch { return false; } };
+      const accepts = (fn: (value: unknown) => void) => { try { fn(missing); return true; } catch { return false; } };
       expect(accepts(decodeRequest)).toBe(accepts(Schema.decodeUnknownSync(RequestEnvelopeSchema)));
     }
     expect(() => Schema.decodeUnknownSync(RequestEnvelopeSchema)({ ...request, operation: 'admin.insights.refresh' })).toThrow();
@@ -115,18 +116,19 @@ describe('shared API schemas', () => {
   it('rejects invalid dates, times, interval ordering, weekdays and timezone names', () => {
     const decode = Schema.decodeUnknownSync(payloadSchemas['volunteer.availability.exception.create']);
     const valid = payloads['volunteer.availability.exception.create'] as object;
-    for (const change of [{ date: '2026-02-30' }, { date: '2026-1-01' }, { start: '24:00' }, { start: '12:00', end: '11:00' }, { start: '11:00', end: '11:00' }, { timeZone: 'Invalid/Zone' }]) expect(() => decode({ ...valid, ...change })).toThrow();
+    for (const change of [{ date: '2026-02-30' }, { date: '2026-1-01' }, { start: '24:00' }, { start: '12:00', end: '11:00' }, { start: '11:00', end: '11:00' }, { timeZone: 'Invalid/Zone' }]) {expect(() => decode({ ...valid, ...change })).toThrow();}
     expect(() => Schema.decodeUnknownSync(payloadSchemas['center.candidate.update'])({ centerId: 'c1', ...weekly, weekday: 6 })).toThrow();
   });
-  it.each([
-    ['2000-02-29', true], ['1900-02-29', false], ['2024-02-29', true], ['2026-02-29', false],
-    ['0000-02-29', true], ['0099-01-01', true], ['2026-04-31', false], ['9999-12-31', true],
-  ])('validates the Gregorian date %s across leap years and year boundaries', (date, valid) => {
-    const decode = () => Schema.decodeUnknownSync(payloadSchemas['volunteer.availability.exception.create'])({
+  it.each(['2000-02-29', '2024-02-29', '0000-02-29', '0099-01-01', '9999-12-31'])('accepts valid Gregorian date %s across leap years and year boundaries', date => {
+    const decoded = Schema.decodeUnknownSync(payloadSchemas['volunteer.availability.exception.create'])({
       date, kind: 'available', start: '10:00', end: '11:00', timeZone: 'America/New_York',
     });
-    if (valid) expect(decode().date).toBe(date);
-    else expect(decode).toThrow();
+    expect(decoded.date).toBe(date);
+  });
+  it.each(['1900-02-29', '2026-02-29', '2026-04-31'])('rejects invalid Gregorian date %s', date => {
+    expect(() => Schema.decodeUnknownSync(payloadSchemas['volunteer.availability.exception.create'])({
+      date, kind: 'available', start: '10:00', end: '11:00', timeZone: 'America/New_York',
+    })).toThrow();
   });
   it('requires all candidate creation fields, allows partial edits, and only permits cancellation status', () => {
     const decode = Schema.decodeUnknownSync(payloadSchemas['center.candidate.update']);

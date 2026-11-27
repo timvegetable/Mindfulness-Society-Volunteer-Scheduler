@@ -1,19 +1,20 @@
 import { AppError } from '../../shared/api/errors';
 import { readBoundedText } from '../services/http';
-import { identityProofsFor, type ScheduleReadBindings } from './configuration';
+import { identityProofsFor } from './configuration';
+import type { ScheduleReadBindings } from './configuration';
 import { verifyGoogle } from './google';
 /** First external sign-in stage: Google verification and a short-lived proof; no D1. */
 export async function proveGoogleIdentity(request: Request, env: ScheduleReadBindings): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   try {
-    if (request.method !== 'POST' || request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') throw new AppError('INVALID_REQUEST', 'Use a JSON POST request.');
+    if (request.method !== 'POST' || request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {throw new AppError('INVALID_REQUEST', 'Use a JSON POST request.');}
     let body: unknown;
-    try { body = JSON.parse(await readBoundedText(new Response(request.body, { headers: request.headers }), 65536)); }
+    try { body = JSON.parse(await readBoundedText(new Response(request.body, { headers: request.headers }), 65_536)); }
     catch { throw new AppError('INVALID_REQUEST', 'Expected a bounded JSON request.'); }
     if (typeof body !== 'object' || body === null || Array.isArray(body) || Object.keys(body).length !== 1
-      || !('credential' in body) || typeof body.credential !== 'string') throw new AppError('INVALID_REQUEST', 'Invalid sign-in request.');
+      || !('credential' in body) || typeof body.credential !== 'string') {throw new AppError('INVALID_REQUEST', 'Invalid sign-in request.');}
     const proofs = identityProofsFor(env);
-    if (!proofs) throw new AppError('NOT_FOUND', 'This endpoint is unavailable.');
+    if (!proofs) {throw new AppError('NOT_FOUND', 'This endpoint is unavailable.');}
     console.info('Scheduling API operation:', 'session.google.verify');
     const identity = await verifyGoogle(body.credential, env.OAUTH_CLIENT_ID);
     return Response.json({ ok: true, data: await proofs.issue(identity, Date.now()) }, { headers });

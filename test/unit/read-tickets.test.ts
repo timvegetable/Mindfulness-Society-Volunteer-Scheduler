@@ -5,9 +5,11 @@ import { makeReadTickets, makeReadSessionTickets } from '../../src/worker/schedu
 const secret = '17'.repeat(32), now = Date.parse('2026-10-17T20:00:00Z');
 const options = { secret, audience: 'synthetic:client' };
 const user = { id: 'account', email: ' ADMIN@example.test ' };
+const toBase64Url = (value: string) => btoa(String.fromCharCode(...new TextEncoder().encode(value))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+const hexBytes = (hex: string) => new Uint8Array(hex.match(/../g)!.map(byte => Number.parseInt(byte, 16)));
 function signed(claims: Record<string, unknown>) {
-  const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
-  return `r1.${payload}.${createHmac('sha256', Buffer.from(secret, 'hex')).update(`r1.${payload}`).digest('base64url')}`;
+  const payload = toBase64Url(JSON.stringify(claims));
+  return `r1.${payload}.${createHmac('sha256', hexBytes(secret)).update(`r1.${payload}`).digest('base64url')}`;
 }
 const claims = { iss: 'umd-scheduler-read-v1', aud: options.audience, purpose: 'admin.schedule.read', sub: 'account',
   email: 'admin@example.test', iat: now / 1000, exp: now / 1000 + 600 };
@@ -15,10 +17,10 @@ describe('schedule read ticket boundary', () => {
   it('binds normalized account identity and clamps expiry to both Google expiry and fifteen minutes', async () => {
     const tickets = makeReadTickets(options);
     const short = await tickets.issue(user, now / 1000 + 60, now);
-    expect(short.expiresAt).toBe(now + 60000);
+    expect(short.expiresAt).toBe(now + 60_000);
     expect(await tickets.verify(short.credential, now)).toEqual({ accountId: 'account', email: 'admin@example.test', expiresAt: short.expiresAt });
     const long = await tickets.issue(user, now / 1000 + 3600, now);
-    expect(long.expiresAt).toBe(now + 900000);
+    expect(long.expiresAt).toBe(now + 900_000);
     await expect(tickets.verify(short.credential, short.expiresAt)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     await expect(tickets.issue(user, now / 1000, now)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
@@ -37,11 +39,11 @@ describe('schedule read ticket boundary', () => {
   it('accepts a previous key only within an explicitly bounded rotation window', async () => {
     const old = await makeReadTickets(options).issue(user, now / 1000 + 600, now);
     const rotated = makeReadTickets({ secret: '29'.repeat(32), audience: options.audience,
-      previousSecret: secret, previousFrom: now + 1000, previousUntil: now + 120000 });
+      previousSecret: secret, previousFrom: now + 1000, previousUntil: now + 120_000 });
     await expect(rotated.verify(old.credential, now)).rejects.toThrow();
     expect((await rotated.verify(old.credential, now + 1000)).accountId).toBe(user.id);
-    await expect(rotated.verify(old.credential, now + 120000)).rejects.toThrow();
-    expect(() => makeReadTickets({ ...options, previousSecret: secret, previousFrom: now, previousUntil: now + 901000 })).toThrow();
+    await expect(rotated.verify(old.credential, now + 120_000)).rejects.toThrow();
+    expect(() => makeReadTickets({ ...options, previousSecret: secret, previousFrom: now, previousUntil: now + 901_000 })).toThrow();
     expect(() => makeReadTickets({ ...options, secret: 'short' })).toThrow();
   });
 });
@@ -52,9 +54,9 @@ it('isolates general read sessions from legacy schedule tickets and binds expiry
   const session = await sessions.issue(user, now / 1000 + 60, now);
   const schedule = await schedules.issue(user, now / 1000 + 600, now);
   expect(session.credential).toMatch(/^r2\./);
-  expect(await sessions.verify(session.credential, now)).toMatchObject({ accountId: user.id, email: 'admin@example.test', expiresAt: now + 60000 });
+  expect(await sessions.verify(session.credential, now)).toMatchObject({ accountId: user.id, email: 'admin@example.test', expiresAt: now + 60_000 });
   await expect(sessions.verify(schedule.credential, now)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   await expect(schedules.verify(session.credential, now)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-  await expect(sessions.verify(session.credential, now + 60000)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  await expect(sessions.verify(session.credential, now + 60_000)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   await expect(makeReadSessionTickets({ ...options, audience: 'other:client' }).verify(session.credential, now)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
 });

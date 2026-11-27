@@ -17,16 +17,15 @@ async function authorize() {
   try { downloaded = JSON.parse(await readFile(credentialsPath, 'utf8')); }
   catch { throw new Error('Could not read the downloaded OAuth client JSON. Check the local file path and format.'); }
   const credentials = downloaded?.installed;
-  if (!credentials?.client_id || !credentials?.client_secret) throw new Error('Expected a downloaded Desktop app OAuth client JSON.');
+  if (!credentials?.client_id || !credentials?.client_secret) {throw new Error('Expected a downloaded Desktop app OAuth client JSON.');}
   const state = randomBytes(32).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  let redirect;
   let claimed = false;
   let resolveCode, rejectCode;
   const codeReceived = new Promise((resolve, reject) => { resolveCode = resolve; rejectCode = reject; });
   const server = createServer((request, response) => {
-    const url = new URL(request.url, redirect);
+    const url = new URL(request.url, `http://127.0.0.1:${server.address().port}/`);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Content-Type', 'text/plain; charset=utf-8');
     if (request.method !== 'GET' || url.pathname !== '/' || url.searchParams.get('state') !== state || claimed) {
@@ -41,7 +40,7 @@ async function authorize() {
     resolveCode(url.searchParams.get('code'));
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  redirect = `http://127.0.0.1:${server.address().port}/`;
+  const redirect = `http://127.0.0.1:${server.address().port}/`;
   const timeout = setTimeout(() => rejectCode(new Error('Authorization timed out after ten minutes. Run again.')), 10 * 60 * 1000);
   try {
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -60,7 +59,7 @@ async function authorize() {
       body: new URLSearchParams({ client_id: credentials.client_id, client_secret: credentials.client_secret,
         code, code_verifier: verifier, redirect_uri: redirect, grant_type: 'authorization_code' }),
     });
-    if (!response.ok) throw new Error(`Google token exchange failed (HTTP ${response.status}); no credentials saved.`);
+    if (!response.ok) {throw new Error(`Google token exchange failed (HTTP ${response.status}); no credentials saved.`);}
     let tokens;
     try { tokens = await response.json(); }
     catch { throw new Error('Google returned an invalid token response; no credentials saved.'); }
@@ -84,7 +83,7 @@ async function authorize() {
   } finally {
     clearTimeout(timeout);
     server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => { server.close(resolve); });
   }
 }
 

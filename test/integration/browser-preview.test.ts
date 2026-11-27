@@ -11,7 +11,7 @@ it('serves executable module entries through both friendly interactive preview r
   try {
     await server.listen();
     const address = server.httpServer?.address();
-    if (!address || typeof address === 'string') throw new Error('Synthetic preview did not bind a TCP port.');
+    if (!address || typeof address === 'string') {throw new Error('Synthetic preview did not bind a TCP port.');}
     for (const path of ['/__browser-check', '/__role-check']) {
       const url = `http://127.0.0.1:${address.port}${path}`;
       const response = await fetch(url);

@@ -1,7 +1,8 @@
 import { Schema } from 'effect';
 import { roles } from '../domain/roles';
 import { isISODate } from '../domain/dates';
-import { operations, type Operation } from './operations';
+import { operations } from './operations';
+import type { Operation } from './operations';
 import { applicationTimeZone, volunteerChangeFields, volunteerChangeKinds } from '../domain/models';
 export type { Operation } from './operations';
 
@@ -67,7 +68,7 @@ export const ScheduleOutputSchema = object({ assignments: Schema.Array(object({ 
 
 const empty = object({}).check(Schema.makeFilter((value) => typeof value === 'object' && value !== null && !Array.isArray(value) && Reflect.ownKeys(value).length === 0));
 const candidateUpdate = object({ candidateId: Schema.optionalKey(text), centerId: Schema.optionalKey(text), weekday: Schema.optionalKey(workday), start: Schema.optionalKey(time), end: Schema.optionalKey(time), timeZone: Schema.optionalKey(zone), requestedStaffCount: Schema.optionalKey(count), status: Schema.optionalKey(Schema.Literal('cancelled')) }).check(Schema.makeFilter((value) => {
-  if (!value.candidateId && (!value.centerId || !value.weekday || !value.start || !value.end || !value.timeZone || value.status)) return false;
+  if (!value.candidateId && (!value.centerId || !value.weekday || !value.start || !value.end || !value.timeZone || value.status)) {return false;}
   return !value.start || !value.end || value.start < value.end;
 }, { parseOptions: { onExcessProperty: 'error' } }));
 export const payloadSchemas = {

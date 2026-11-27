@@ -17,11 +17,11 @@ interface CalendarEvent {
 }
 
 function utcTimestamp(value: Date): string {
-  return value.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  return value.toISOString().replaceAll(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
 function utcValue(session: Session, time: string): string {
-  return new Date(instantMilliseconds(session.date, time, session.timeZone)).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  return new Date(instantMilliseconds(session.date, time, session.timeZone)).toISOString().replaceAll(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
 async function stableUid(volunteerId: string, sessionId: string): Promise<string> {
@@ -31,12 +31,13 @@ async function stableUid(volunteerId: string, sessionId: string): Promise<string
 }
 
 function escapeText(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
-    .replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+  // oxlint-disable-next-line no-control-regex -- RFC 5545 intentionally strips ASCII control characters
+  return value.replaceAll(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    .replaceAll('\\', String.raw`\\`).replaceAll(/\r\n|\r|\n/g, String.raw`\n`).replaceAll(',', String.raw`\,`).replaceAll(';', String.raw`\;`);
 }
 
 function foldLine(line: string): string {
-  const physical: string[] = [];
+  const physical: Array<string> = [];
   let current = '';
   let bytes = 0;
   for (const character of line) {
@@ -53,15 +54,15 @@ function foldLine(line: string): string {
   return physical.join('\r\n');
 }
 
-async function publishedEvents(snapshot: Snapshot, volunteerId: string, now: Date): Promise<CalendarEvent[]> {
+async function publishedEvents(snapshot: Snapshot, volunteerId: string, now: Date): Promise<Array<CalendarEvent>> {
   const futureSessionIds = new Set(sessionsStartingAfter(snapshot.sessions, now.getTime()).map((session) => session.id));
   const assignments = currentAssignments(snapshot).filter((row) => row.volunteerId === volunteerId && row.status === 'assigned');
-  const active: CalendarEvent[] = [];
+  const active: Array<CalendarEvent> = [];
   const activeSessions = new Set<string>();
   for (const assignment of assignments) {
-    if (activeSessions.has(assignment.sessionId)) continue;
+    if (activeSessions.has(assignment.sessionId)) {continue;}
     const session = snapshot.sessions.find((row) => row.id === assignment.sessionId);
-    if (!session || session.status === 'cancelled' || !futureSessionIds.has(session.id)) continue;
+    if (!session || session.status === 'cancelled' || !futureSessionIds.has(session.id)) {continue;}
     activeSessions.add(assignment.sessionId);
     active.push({
       uid: await stableUid(volunteerId, session.id),
@@ -73,13 +74,13 @@ async function publishedEvents(snapshot: Snapshot, volunteerId: string, now: Dat
     });
   }
   const completedRevisions = new Set(snapshot.schedulingRuns.filter((run) => run.status === 'completed').map((run) => run.outputRevision));
-  const cancelled: CalendarEvent[] = [];
+  const cancelled: Array<CalendarEvent> = [];
   const cancelledSessions = new Set<string>();
   for (const assignment of snapshot.assignments) {
     if (assignment.volunteerId !== volunteerId || !completedRevisions.has(assignment.scheduleRevision)
-      || activeSessions.has(assignment.sessionId) || cancelledSessions.has(assignment.sessionId)) continue;
+      || activeSessions.has(assignment.sessionId) || cancelledSessions.has(assignment.sessionId)) {continue;}
     const session = snapshot.sessions.find((row) => row.id === assignment.sessionId);
-    if (!session || !futureSessionIds.has(session.id)) continue;
+    if (!session || !futureSessionIds.has(session.id)) {continue;}
     cancelledSessions.add(assignment.sessionId);
     cancelled.push({
       uid: await stableUid(volunteerId, session.id),
@@ -93,11 +94,11 @@ async function publishedEvents(snapshot: Snapshot, volunteerId: string, now: Dat
   return [...active, ...cancelled];
 }
 
-function serializeEvent(event: CalendarEvent, dtstamp: string): string[] {
-  const lines = ['BEGIN:VEVENT', `UID:${event.uid}`, `DTSTAMP:${dtstamp}`, `SEQUENCE:${event.sequence}`, `STATUS:${event.status}`];
-  lines.push(`SUMMARY:${escapeText(event.summary)}`, `DTSTART:${event.start}`, `DTEND:${event.end}`);
-  lines.push('END:VEVENT');
-  return lines;
+function serializeEvent(event: CalendarEvent, dtstamp: string): Array<string> {
+  return [
+    'BEGIN:VEVENT', `UID:${event.uid}`, `DTSTAMP:${dtstamp}`, `SEQUENCE:${event.sequence}`, `STATUS:${event.status}`,
+    `SUMMARY:${escapeText(event.summary)}`, `DTSTART:${event.start}`, `DTEND:${event.end}`, 'END:VEVENT',
+  ];
 }
 
 /** Builds the read-only personal feed from the latest completed published schedule. */

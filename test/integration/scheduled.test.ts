@@ -1,19 +1,20 @@
 import { Effect } from 'effect';
 import { synchronize, synchronizationSystemActor } from '../../src/worker/synchronization';
-import { testConfig } from '../../src/worker/config';
+import { testConfig } from '../helpers/application';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../../src/worker';
 import type { SyncMessage } from '../../src/worker/synchronizationJobs';
 import type { Bindings } from '../../src/worker/runtime/live';
 import { MAX_IMPORT_BYTES } from '../../src/worker/services/WhenIsGoodClient';
-import { createApplication, success, type Application } from '../helpers/application';
+import { createApplication, success } from '../helpers/application';
+import type { Application } from '../helpers/application';
 
-const apps: Application[] = [];
+const apps: Array<Application> = [];
 afterEach(async () => { vi.unstubAllGlobals(); await Promise.all(apps.splice(0).map(app => app.dispose())); });
 const source = JSON.stringify({ participants: [{ id: 'alex-source', name: 'Alex', email: 'alex@example.test', availability: [[1, '10:00', '12:00']] }] });
 async function runtime() {
   const app = await createApplication(); apps.push(app);
-  const messages: SyncMessage[] = [];
+  const messages: Array<SyncMessage> = [];
   const env: Bindings = { DB: app.db, ASSETS: { fetch: async () => new Response('static asset'), connect() { throw new Error('Synthetic assets do not support sockets'); } },
     SYNC_QUEUE: { send: async message => { messages.push(message); } }, SYNC_DEAD_LETTER_QUEUE: 'synthetic-dead',
     TIME_ZONE: 'America/New_York', DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00', OPERATING_HOURS_END: '21:00',
@@ -21,7 +22,7 @@ async function runtime() {
   const event: ScheduledController = { cron: '*/30 * * * *', scheduledTime: Date.now(), noRetry() {} };
   async function drain(bindings = env, beforeDelivery = () => {}) {
     for (let n = 0; messages.length; n++) {
-      if (n > 50) throw new Error('Queue did not settle');
+      if (n > 50) {throw new Error('Queue did not settle');}
       beforeDelivery();
       await worker.queue({ queue: 'synthetic-sync', metadata: { metrics: { backlogCount: messages.length, backlogBytes: 0 } }, messages: [{ id: crypto.randomUUID(), timestamp: new Date(), body: messages.shift()!, attempts: 1,
         ack() {}, retry() { throw new Error('Unexpected retry'); } }], ackAll() {}, retryAll() { throw new Error('Unexpected retry'); } }, bindings);
@@ -90,21 +91,32 @@ describe('actual Worker scheduled boundary with synthetic external services and 
     const volunteers = Array.from({ length: 100 }, (_, i) => ({ id: `quota-v${i}`, name: `Quota Person ${i}`, email: `quota${i}@example.test` }));
     await app.db.batch(volunteers.map(person => app.db.prepare("INSERT INTO volunteers (id,name,email,lifecycle_status,interview_status,readiness_rank) VALUES (?,?,?,'active','complete',1)").bind(person.id, person.name, person.email)));
     let queries = 0;
-    const charge = (count: number) => { queries += count; if (queries > 50) throw new Error('Synthetic free-plan SQL query limit'); };
+    const charge = (count: number) => { queries += count; if (queries > 50) {throw new Error('Synthetic free-plan SQL query limit');} };
+    const unwrap = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
     function statement(value: D1PreparedStatement): D1PreparedStatement {
-      return new Proxy(value, { get(target, key) {
-        const member = Reflect.get(target, key, target);
-        if (key === 'bind') return (...values: unknown[]) => statement(target.bind(...values));
-        if (['first', 'all', 'run', 'raw'].includes(String(key))) return (...args: unknown[]) => { charge(1); return member.apply(target, args); };
-        return typeof member === 'function' ? member.bind(target) : member;
-      } });
+      const wrapped: D1PreparedStatement = {
+        bind: (...values: Array<unknown>) => statement(value.bind(...values)),
+        first: <T = unknown>(colName?: string) => {
+          charge(1);
+          return colName === undefined ? value.first<T>() : value.first<T>(colName);
+        },
+        run: <T = Record<string, unknown>>() => { charge(1); return value.run<T>(); },
+        all: <T = Record<string, unknown>>() => { charge(1); return value.all<T>(); },
+        raw: ((options?: { columnNames?: boolean }) => {
+          charge(1);
+          return options?.columnNames ? value.raw({ columnNames: true }) : value.raw();
+        }) as D1PreparedStatement['raw'],
+      };
+      unwrap.set(wrapped, value);
+      return wrapped;
     }
-    const budgeted = new Proxy(app.db, { get(target, key) {
-      const member = Reflect.get(target, key, target);
-      if (key === 'prepare') return (sql: string) => statement(target.prepare(sql));
-      if (key === 'batch') return (statements: D1PreparedStatement[]) => { charge(statements.length); return target.batch(statements); };
-      return typeof member === 'function' ? member.bind(target) : member;
-    } });
+    const budgeted: D1Database = {
+      prepare: (sql: string) => statement(app.db.prepare(sql)),
+      batch: <T = unknown>(statements: Array<D1PreparedStatement>) => { charge(statements.length); return app.db.batch<T>(statements.map(item => unwrap.get(item) ?? item)); },
+      exec: (sql: string) => app.db.exec(sql),
+      withSession: (constraintOrBookmark?: string) => app.db.withSession(constraintOrBookmark),
+      dump: () => app.db.dump(),
+    };
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ participants: volunteers.map(person => ({ ...person,
       availability: [[1,'09:00','10:00'],[2,'09:00','10:00'],[3,'09:00','10:00'],[4,'09:00','10:00'],[5,'09:00','10:00']],
     })) })));

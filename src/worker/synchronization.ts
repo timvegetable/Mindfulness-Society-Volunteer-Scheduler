@@ -3,13 +3,16 @@ export { syncStatus, synchronizationView } from '../shared/domain/synchronizatio
 import { Effect } from 'effect';
 import { AppError } from '../shared/api/errors';
 import { decodeResult } from './api/validation';
-import { emptySyncStatus, type ImportParticipant, type PendingParticipant, type Snapshot, type StagedParticipant, type WeeklyInterval } from '../shared/domain/models';
+import { emptySyncStatus } from '../shared/domain/models';
+import type { ImportParticipant, PendingParticipant, Snapshot, StagedParticipant, WeeklyInterval } from '../shared/domain/models';
 import { normalizeWeeklyIntervals } from '../shared/domain/intervals';
 import { normalizeImportEmail, normalizeImportName, parseWhenIsGood, stageParticipants, weeklyAvailabilityByVolunteer, whenIsGoodParserVersion } from '../shared/imports/whenIsGood';
-import { whenIsGoodSource, type AppConfig } from './config';
+import { whenIsGoodSource } from './config';
+import type { AppConfig } from './config';
 import { canUseOperation } from './api/policies';
 import { applyImportedAvailability } from './importAvailability';
-import { Database, schedulingInputsChanged, type IdempotencyKey, type CommitInput } from './services/Database';
+import { Database, schedulingInputsChanged } from './services/Database';
+import type { IdempotencyKey, CommitInput } from './services/Database';
 import { Clock } from './services/Clock';
 import { IdGenerator } from './services/IdGenerator';
 import { WhenIsGoodClient } from './services/WhenIsGoodClient';
@@ -20,16 +23,16 @@ export function freshness(state: Snapshot) {
   const status = syncStatus(state);
   return { lastSuccessAt: status.lastSuccessAt, problem: status.outcome === 'failed' };
 }
-const content = (participants: StagedParticipant[]) => '[' + participants.map(row => JSON.stringify({
+const content = (participants: Array<StagedParticipant>) => '[' + participants.map(row => JSON.stringify({
   id: row.id, name: normalizeImportName(row.name), email: normalizeImportEmail(row.email),
   intervals: normalizeWeeklyIntervals(row.intervals), volunteerId: row.volunteerId,
   identityStable: row.identityStable !== false, pendingReason: row.pendingReason ?? null,
 })).sort((a, b) => a.localeCompare(b)).join(',') + ']';
-const weeklyContent = (intervals: WeeklyInterval[]) => JSON.stringify(normalizeWeeklyIntervals(intervals.map(({ weekday, start, end, timeZone }) => ({ weekday, start, end, timeZone }))));
+const weeklyContent = (intervals: Array<WeeklyInterval>) => JSON.stringify(normalizeWeeklyIntervals(intervals.map(({ weekday, start, end, timeZone }) => ({ weekday, start, end, timeZone }))));
 
 // Exact parsed-source equality is deliberately narrower than semantic equality.
 // Cosmetic/order changes take the normal path, which still avoids extra history.
-const sourceContent = (participants: ImportParticipant[]) => JSON.stringify(participants.map(({ id, name, email, intervals, identityStable }) => ({
+const sourceContent = (participants: Array<ImportParticipant>) => JSON.stringify(participants.map(({ id, name, email, intervals, identityStable }) => ({
   id, name, email, intervals, identityStable: identityStable !== false,
 })));
 
@@ -39,7 +42,7 @@ export async function digest(value: string): Promise<string> {
 }
 
 /** Shared source application for polls and mapping resolution; no database or authentication tricks. */
-export function applySynchronizedParticipants(state: Snapshot, participants: ImportParticipant[], now: Date, actor: SyncActor, checkedSource = true, checkId: string | null = null) {
+export function applySynchronizedParticipants(state: Snapshot, participants: Array<ImportParticipant>, now: Date, actor: SyncActor, checkedSource = true, checkId: string | null = null) {
   return Effect.gen(function* () {
     const ids = yield* IdGenerator;
     const previous = state.synchronizations[0];
@@ -48,17 +51,19 @@ export function applySynchronizedParticipants(state: Snapshot, participants: Imp
       .flatMap(run => run.stagedAvailability)];
     const staged = stageParticipants(participants, state.volunteers, state.importMappings, knownParticipants);
     const presentIds = new Set(participants.map(row => row.id));
-    const pending: PendingParticipant[] = (previous?.pending ?? []).filter(row => !presentIds.has(row.id)).map(row => ({ ...row, present: false }));
+    const pending: Array<PendingParticipant> = (previous?.pending ?? []).filter(row => !presentIds.has(row.id)).map(row => ({ ...row, present: false }));
     for (const participant of staged.stagedAvailability) {
-      if (participant.volunteerId || pending.some(row => row.id === participant.id)) continue;
+      if (participant.volunteerId || pending.some(row => row.id === participant.id)) {continue;}
       const prior = previous?.pending.find(row => row.id === participant.id);
       const { volunteerId: _id, pendingReason, ...fields } = participant;
       const submissions = staged.stagedAvailability.filter(row => row.id === participant.id).map(({ volunteerId: _id, pendingReason: _reason, ...row }) => row);
-      pending.push({ ...fields, ...(submissions.length > 1 ? { conflictingSubmissions: submissions } : {}), resolvable: participant.identityStable !== false && staged.stagedAvailability.filter(row => row.id === participant.id).length === 1, reason: pendingReason ?? 'new', present: true,
-        firstSeenAt: prior?.firstSeenAt ?? now.toISOString(), lastSeenAt: now.toISOString() });
+      const pendingRow: PendingParticipant = { ...fields, resolvable: participant.identityStable !== false && staged.stagedAvailability.filter(row => row.id === participant.id).length === 1, reason: pendingReason ?? 'new', present: true,
+        firstSeenAt: prior?.firstSeenAt ?? now.toISOString(), lastSeenAt: now.toISOString() };
+      if (submissions.length > 1) {pendingRow.conflictingSubmissions = submissions;}
+      pending.push(pendingRow);
     }
     const byVolunteer = weeklyAvailabilityByVolunteer(staged.stagedAvailability);
-    const changedVolunteers = new Set([...byVolunteer].filter(([id, intervals]) => weeklyContent(intervals) !== weeklyContent(state.recurringAvailability.filter(row => row.volunteerId === id))).map(([id]) => id));
+    const changedVolunteers = new Set([...byVolunteer].flatMap(([id, intervals]) => weeklyContent(intervals) !== weeklyContent(state.recurringAvailability.filter(row => row.volunteerId === id)) ? [id] : []));
     const stagedContent = content(staged.stagedAvailability);
     const sourceChanged = stagedContent !== content(previous?.participants ?? []);
     const changed = sourceChanged || changedVolunteers.size > 0;
@@ -84,10 +89,10 @@ export function applySynchronizedParticipants(state: Snapshot, participants: Imp
 }
 
 function syncActorError(actor: SyncActor, state: Snapshot): AppError | null {
-  if (actor.kind === 'system') return null;
+  if (actor.kind === 'system') {return null;}
   const user = state.users.find(row => row.id === actor.id && row.active);
-  if (!user) return new AppError('UNAUTHORIZED', 'This account is no longer active.');
-  if (!canUseOperation(user, 'admin.sync.now')) return new AppError('FORBIDDEN', 'This account can no longer synchronize availability.');
+  if (!user) {return new AppError('UNAUTHORIZED', 'This account is no longer active.');}
+  if (!canUseOperation(user, 'admin.sync.now')) {return new AppError('FORBIDDEN', 'This account can no longer synchronize availability.');}
   return null;
 }
 export function authorizeSyncActor(actor: SyncActor, state: Snapshot) {
@@ -112,7 +117,7 @@ export function synchronize(config: AppConfig, actor: SyncActor, intent?: { key:
     yield* authorizeSyncActor(actor, started);
     // HTTP dispatch already checked the same durable key before handing off its snapshot.
     const replay = intent?.before ? null : checked ? checked.replay : yield* database.findIdempotency(key, now.toISOString());
-    if (replay) return replay.response;
+    if (replay) {return replay.response;}
     const client = yield* WhenIsGoodClient;
     const downloaded = yield* client.fetchResults(whenIsGoodSource.resultId).pipe(Effect.match({
       onSuccess: html => ({ ok: true as const, html }),
@@ -140,17 +145,17 @@ export function synchronize(config: AppConfig, actor: SyncActor, intent?: { key:
       const prepared = yield* prepareSynchronization(actor, fetched, before, started.synchronizations[0]?.checkId ?? null, now, key, fingerprint);
       const committed = yield* database.commit(prepared)
         .pipe(Effect.match({ onSuccess: () => null, onFailure: error => error }));
-      if (!committed) return prepared.response;
+      if (!committed) {return prepared.response;}
       const replay = yield* database.findIdempotency(key, now.toISOString());
-      if (replay) return replay.response;
-      if (committed.code !== 'STALE_REVISION') return yield* Effect.fail(committed);
+      if (replay) {return replay.response;}
+      if (committed.code !== 'STALE_REVISION') {return yield* Effect.fail(committed);}
       if (attempt === 0) { before = yield* readHead; complete = !database.readSynchronizationHead; }
     }
     return yield* Effect.fail(new AppError('CONFLICT', 'Synchronization could not finish because data kept changing. Try Sync now again.'));
   });
 }
 
-export type ParsedSource = { ok: true; participants: ImportParticipant[]; sourceHash: string } | { ok: false; error: string };
+export type ParsedSource = { ok: true; participants: Array<ImportParticipant>; sourceHash: string } | { ok: false; error: string };
 export function unchangedSource(before: Snapshot, fetched: ParsedSource): boolean {
   return fetched.ok && before.synchronizedDataRevision === before.dataRevision && !!before.synchronizations[0]
     && (fetched.sourceHash === before.synchronizedSourceHash || sourceContent(fetched.participants) === sourceContent(before.synchronizations[0].participants));
@@ -160,9 +165,9 @@ export function unchangedSource(before: Snapshot, fetched: ParsedSource): boolea
 export function prepareSynchronizationStatus(actor: SyncActor, fetched: ParsedSource, before: Snapshot, startedCheckId: string | null, now: Date, key: IdempotencyKey, fingerprint: string): CommitInput | null {
   const superseded = (before.synchronizations[0]?.checkId ?? null) !== startedCheckId;
   const unchanged = unchangedSource(before, fetched);
-  if (!superseded && fetched.ok && !unchanged) return null;
+  if (!superseded && fetched.ok && !unchanged) {return null;}
   const error = syncActorError(actor, before);
-  if (error) throw error;
+  if (error) {throw error;}
   const after = { ...before };
   const previous = before.synchronizations[0];
   const checkId = JSON.stringify([key.actorId, key.operation, key.idempotencyKey]);
@@ -186,18 +191,19 @@ function synchronizationCommit(fetched: ParsedSource, before: Snapshot, after: S
   let data;
   try { data = decodeResult('admin.sync.now', { status: syncStatus(after), dataRevision, schedulingInputRevision }); }
   catch { throw new AppError('INTERNAL_ERROR', 'Invalid synchronization response.'); }
-  return { before, after, key, fingerprint, response: JSON.stringify({ ok: true, data }), createdAt: now.toISOString(), advanceDataRevision: changed,
-    recordSynchronization: fetched.ok && (before.synchronizations[0]?.checkId ?? null) === startedCheckId,
-    ...(fetched.ok ? { synchronizedSourceHash: fetched.sourceHash } : {}) };
+  const commitInput: CommitInput = { before, after, key, fingerprint, response: JSON.stringify({ ok: true, data }), createdAt: now.toISOString(), advanceDataRevision: changed,
+    recordSynchronization: fetched.ok && (before.synchronizations[0]?.checkId ?? null) === startedCheckId };
+  if (fetched.ok) {commitInput.synchronizedSourceHash = fetched.sourceHash;}
+  return commitInput;
 }
 
 export function prepareSynchronization(actor: SyncActor, fetched: ParsedSource, before: Snapshot, startedCheckId: string | null, now: Date, key: IdempotencyKey, fingerprint: string) {
   return Effect.gen(function* () {
     const ready = yield* Effect.try({ try: () => prepareSynchronizationStatus(actor, fetched, before, startedCheckId, now, key, fingerprint),
       catch: error => error instanceof AppError ? error : new AppError('INTERNAL_ERROR', 'Could not prepare synchronization.') });
-    if (ready) return ready;
+    if (ready) {return ready;}
     yield* authorizeSyncActor(actor, before);
-    if (!fetched.ok) return yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synchronization source is unavailable.'));
+    if (!fetched.ok) {return yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synchronization source is unavailable.'));}
     const after = { ...before, imports: [...before.imports], importedAvailability: [...before.importedAvailability] };
     const checkId = JSON.stringify([key.actorId, key.operation, key.idempotencyKey]);
     const changed = yield* applySynchronizedParticipants(after, fetched.participants, now, actor, true, checkId);

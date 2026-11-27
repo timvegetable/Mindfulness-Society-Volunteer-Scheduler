@@ -4,14 +4,14 @@ import type { Session, Weekday } from './models';
 
 export interface ScheduleOccurrence {
   session: Session;
-  assignedVolunteerIds: readonly string[];
-  orderedBackupVolunteerIds: readonly string[];
+  assignedVolunteerIds: ReadonlyArray<string>;
+  orderedBackupVolunteerIds: ReadonlyArray<string>;
   unfilledCount: number;
 }
 
 export type GroupedScheduleRow =
-  | { occurrences: ScheduleOccurrence[]; weekly: true; weekday: Weekday }
-  | { occurrences: ScheduleOccurrence[]; weekly: false };
+  | { occurrences: Array<ScheduleOccurrence>; weekly: true; weekday: Weekday }
+  | { occurrences: Array<ScheduleOccurrence>; weekly: false };
 
 interface IndexedOccurrence {
   index: number;
@@ -48,9 +48,9 @@ function single(row: IndexedOccurrence): IndexedGroup {
 }
 
 /** Collapses only three or more actual, uninterrupted weekly center occurrences with identical visible staffing. */
-export function groupWeeklyScheduleRows(rows: readonly ScheduleOccurrence[]): GroupedScheduleRow[] {
-  const buckets = new Map<string, IndexedOccurrence[]>();
-  const result: IndexedGroup[] = [];
+export function groupWeeklyScheduleRows(rows: ReadonlyArray<ScheduleOccurrence>): Array<GroupedScheduleRow> {
+  const buckets = new Map<string, Array<IndexedOccurrence>>();
+  const result: Array<IndexedGroup> = [];
 
   rows.forEach((occurrence, index) => {
     const { session } = occurrence;
@@ -66,15 +66,15 @@ export function groupWeeklyScheduleRows(rows: readonly ScheduleOccurrence[]): Gr
 
   for (const bucket of buckets.values()) {
     const dateCounts = new Map<string, number>();
-    for (const item of bucket) dateCounts.set(item.occurrence.session.date, (dateCounts.get(item.occurrence.session.date) ?? 0) + 1);
+    for (const item of bucket) {dateCounts.set(item.occurrence.session.date, (dateCounts.get(item.occurrence.session.date) ?? 0) + 1);}
     const ordered = [...bucket].sort((left, right) => left.occurrence.session.date.localeCompare(right.occurrence.session.date) || left.index - right.index);
-    let run: IndexedOccurrence[] = [];
+    let run: Array<IndexedOccurrence> = [];
     const flush = () => {
       if (run.length >= 3) {
         const first = run[0]!.occurrence.session.date;
         const weekday = Temporal.PlainDate.from(first).dayOfWeek as Weekday;
         result.push({ index: run[0]!.index, row: { occurrences: run.map(item => item.occurrence), weekly: true, weekday } });
-      } else run.forEach(item => result.push(single(item)));
+      } else {run.forEach(item => result.push(single(item)));}
       run = [];
     };
     for (const item of ordered) {
@@ -82,7 +82,7 @@ export function groupWeeklyScheduleRows(rows: readonly ScheduleOccurrence[]): Gr
       if (dateCounts.get(date) !== 1) {
         flush();
         result.push(single(item));
-      } else if (!run.length || oneWeekAfter(run[run.length - 1]!.occurrence.session.date, date)) run.push(item);
+      } else if (!run.length || oneWeekAfter(run.at(-1)!.occurrence.session.date, date)) {run.push(item);}
       else { flush(); run.push(item); }
     }
     flush();

@@ -7,8 +7,3 @@ export class IdGenerator extends Context.Service<IdGenerator, {
 export const IdGeneratorLive = Layer.succeed(IdGenerator, {
   next: Effect.sync(() => crypto.randomUUID()),
 });
-
-export function sequentialIds(prefix = 'test') {
-  let sequence = 0;
-  return Layer.succeed(IdGenerator, { next: Effect.sync(() => `${prefix}-${++sequence}`) });
-}

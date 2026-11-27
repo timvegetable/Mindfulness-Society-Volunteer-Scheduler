@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { makeDatabase, type DatabaseService } from '../../src/worker/services/Database';
+import { makeDatabase } from '../../src/worker/services/Database';
+import type { DatabaseService } from '../../src/worker/services/Database';
 
 export interface TestDatabase {
   db: D1Database;
@@ -17,7 +18,7 @@ export async function createTestDatabase(options: { seed?: boolean; scheduleRead
     d1Databases: ['DB'],
   }));
   try {
-    const db = await miniflare.getD1Database('DB') as unknown as D1Database;
+    const db = await miniflare.getD1Database('DB');
     const schema = await readFile(new URL('../../schema.sql', import.meta.url), 'utf8');
     await applySql(db, schema);
     if (options.seed !== false) {
@@ -33,13 +34,13 @@ export async function createTestDatabase(options: { seed?: boolean; scheduleRead
 
 /** Used only for the fixed local DDL and synthetic test fixture. */
 export async function applySql(db: D1Database, sql: string): Promise<void> {
-  const statements: string[] = [];
+  const statements: Array<string> = [];
   let pending = '';
   for (const piece of sql.split(';')) {
     pending += piece + ';';
-    if (/CREATE\s+TRIGGER/i.test(pending) && !/END;\s*$/i.test(pending)) continue;
+    if (/CREATE\s+TRIGGER/i.test(pending) && !/END;\s*$/i.test(pending)) {continue;}
     const statement = pending.trim(); pending = '';
-    if (statement !== ';') statements.push(statement);
+    if (statement !== ';') {statements.push(statement);}
   }
   await db.batch(statements.map(statement => db.prepare(statement)));
 }

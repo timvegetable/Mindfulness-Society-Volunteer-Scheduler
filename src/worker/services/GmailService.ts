@@ -1,7 +1,8 @@
 import { Effect, Layer } from 'effect';
 import { AppError } from '../../shared/api/errors';
 import { EmailService } from './EmailService';
-import { readBoundedText, type Fetch } from './http';
+import { readBoundedText } from './http';
+import type { Fetch } from './http';
 
 interface GmailConfig {
   clientId: string;
@@ -34,7 +35,7 @@ export function makeGmailEmail(config: GmailConfig) {
         if (!response.ok) { await response.body?.cancel(); throw new Error('Gmail authorization failed'); }
         const token: unknown = JSON.parse(await readBoundedText(response, 16 * 1024));
         if (!token || typeof token !== 'object' || !('access_token' in token)
-          || typeof token.access_token !== 'string' || !token.access_token) throw new Error('Invalid Gmail token');
+          || typeof token.access_token !== 'string' || !token.access_token) {throw new Error('Invalid Gmail token');}
         const mime = [
           `From: ${config.from}`, `To: ${message.to.join(', ')}`,
           `Subject: =?UTF-8?B?${base64(message.subject)}?=`,
@@ -45,10 +46,10 @@ export function makeGmailEmail(config: GmailConfig) {
         const sent = await fetcher('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
           method: 'POST', signal,
           headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ raw: base64(mime).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }),
+          body: JSON.stringify({ raw: base64(mime).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '') }),
         });
         await sent.body?.cancel();
-        if (!sent.ok) throw new Error('Gmail delivery failed');
+        if (!sent.ok) {throw new Error('Gmail delivery failed');}
       },
       catch: () => new AppError('INTERNAL_ERROR', 'Administrative notification could not be delivered.'),
     }),
