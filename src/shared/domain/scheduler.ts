@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { instantMilliseconds, sessionsOverlap } from './availability';
-import { defaultCutoverDate, scheduleModel, weeklyLimit } from './schedule-rules';
+import { instantMilliseconds } from './availability';
+import { defaultCutoverDate, isBackup, scheduleModel, weeklyLimit } from './schedule-rules';
 import type { RuleSettings, ScheduleModel, Violation } from './schedule-rules';
 import { shortfallReasons } from './models';
 import type { Assignment, Backup, ProposedAssignment, ScheduleOutput, SchedulingRun, Session, Shortfall, ShortfallReason, Snapshot, Volunteer } from './models';
@@ -14,24 +14,33 @@ export function currentAssignments<Row extends Pick<Assignment, 'scheduleRevisio
   const run = currentRun(snapshot);
   return run ? snapshot.assignments.filter((assignment) => assignment.scheduleRevision === run.outputRevision) : [];
 }
+/**
+ * The assignments actually worked in `sessionIds`: those of the latest revision that staffed each session. A
+ * revision stores only the sessions that were upcoming when it was published, so once a session has started it
+ * survives only in the revision published before it began, whichever revision is current.
+ */
+export function workedAssignments(snapshot: Pick<Snapshot, 'assignments'>, sessionIds: ReadonlySet<string>): Array<ProposedAssignment> {
+  const latest = new Map<string, number>();
+  for (const assignment of snapshot.assignments) {
+    if (sessionIds.has(assignment.sessionId)) {latest.set(assignment.sessionId, Math.max(latest.get(assignment.sessionId) ?? 0, assignment.scheduleRevision));}
+  }
+  return snapshot.assignments.filter(assignment => assignment.status === 'assigned' && latest.get(assignment.sessionId) === assignment.scheduleRevision)
+    .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
+}
 export function currentBackups(snapshot: Pick<Snapshot, 'schedulingRuns' | 'backups'>): Array<Backup> {
   const run = currentRun(snapshot);
   return run ? snapshot.backups.filter((backup) => backup.scheduleRevision === run.outputRevision) : [];
-}
-export function assignmentConflicts(snapshot: Pick<Snapshot, 'sessions'>, assignments: ReadonlyArray<Pick<Assignment, 'sessionId' | 'volunteerId' | 'status'>>, volunteerId: string, session: Session): boolean {
-  return assignments.some((assignment) => assignment.status === 'assigned' && assignment.volunteerId === volunteerId && assignment.sessionId !== session.id
-    && snapshot.sessions.some((other) => other.id === assignment.sessionId && other.status !== 'cancelled' && sessionsOverlap(session, other)));
 }
 /**
  * Orders volunteers for a session: those not at the weekly limit first (backups only), then readiness rank,
  * the run's workload, continuity with the published assignment, and ID.
  */
-function volunteerRanker(snapshot: Snapshot) {
-  const assignments = currentAssignments(snapshot);
-  const published = new Set(assignments.filter(assignment => assignment.status === 'assigned').map(assignment => `${assignment.sessionId}\0${assignment.volunteerId}`));
+function volunteerRanker(snapshot: Snapshot, model: ScheduleModel) {
+  const assignments = currentAssignments(snapshot).filter(assignment => assignment.status === 'assigned').map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
+  const published = new Set(assignments.map(assignment => `${assignment.sessionId}\0${assignment.volunteerId}`));
   return (volunteers: ReadonlyArray<Volunteer>, session: Session, assignmentCounts: ReadonlyMap<string, number>, atLimit: (volunteerId: string) => boolean = () => false): Array<Volunteer> => {
     const continuity = new Set(volunteers.flatMap(volunteer => published.has(`${session.id}\0${volunteer.id}`)
-      && !assignmentConflicts(snapshot, assignments, volunteer.id, session) ? [volunteer.id] : []));
+      && !model.blockers(assignments, session.id, volunteer.id).some(violation => violation.rule === 'overlap') ? [volunteer.id] : []));
     return [...volunteers].sort((a, b) => Number(atLimit(a.id)) - Number(atLimit(b.id)) || (a.readinessRank ?? 99) - (b.readinessRank ?? 99)
       || (assignmentCounts.get(a.id) ?? 0) - (assignmentCounts.get(b.id) ?? 0)
       || Number(continuity.has(b.id)) - Number(continuity.has(a.id)) || a.id.localeCompare(b.id));
@@ -53,9 +62,8 @@ export function generateSchedule(snapshot: Snapshot, now: string, cutoverDate = 
   const assignments: Array<ProposedAssignment> = [];
   const model = scheduleModel(snapshot, { now, cutoverDate });
   // Every kept assignment is placed up front, so that it counts toward weekly loads and blocks overlaps.
-  const ruled = [...model.frozen];
-  const rankVolunteers = volunteerRanker(snapshot);
-  const proposed: Array<Pick<Assignment, 'sessionId' | 'volunteerId' | 'status'>> = model.frozen.map(frozen => ({ ...frozen, status: 'assigned' }));
+  const placed = [...model.frozen];
+  const rankVolunteers = volunteerRanker(snapshot, model);
   const assignmentCounts = new Map<string, number>();
   for (const session of model.sessions) {
     const available = model.candidates(session.id);
@@ -68,14 +76,12 @@ export function generateSchedule(snapshot: Snapshot, now: string, cutoverDate = 
     for (const frozen of model.frozen) {if (frozen.sessionId === session.id) {choose(frozen.volunteerId);}}
     const isRuled = model.ruled(session.id);
     while (chosen.size < session.requiredStaffCount) {
-      const compatible = rankVolunteers(available.filter((volunteer) => !chosen.has(volunteer.id) && (isRuled
-        ? !model.blockers(ruled, session.id, volunteer.id).length && model.weekLoad(ruled, volunteer.id, session.id) < weeklyLimit
-        : !assignmentConflicts(snapshot, proposed, volunteer.id, session))), session, assignmentCounts);
+      const compatible = rankVolunteers(available.filter((volunteer) => !chosen.has(volunteer.id) && !model.blockers(placed, session.id, volunteer.id).length
+        && (!isRuled || model.weekLoad(placed, volunteer.id, session.id) < weeklyLimit)), session, assignmentCounts);
       const next = compatible[0];
       if (!next) {break;}
       choose(next.id);
-      proposed.push({ sessionId: session.id, volunteerId: next.id, status: 'assigned' });
-      if (isRuled) {ruled.push({ sessionId: session.id, volunteerId: next.id });}
+      placed.push({ sessionId: session.id, volunteerId: next.id });
     }
   }
   return { assignments, ...deriveSchedule(snapshot, model, assignments) };
@@ -88,15 +94,13 @@ export function generateSchedule(snapshot: Snapshot, now: string, cutoverDate = 
  * everyone under it.
  */
 export function deriveSchedule(snapshot: Snapshot, model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>): Pick<ScheduleOutput, 'backups' | 'shortfalls'> {
-  const rankVolunteers = volunteerRanker(snapshot);
+  const rankVolunteers = volunteerRanker(snapshot, model);
   const { bySession, byVolunteer, counts } = indexAssignments(model, assignments);
   const output: Pick<ScheduleOutput, 'backups' | 'shortfalls'> = { backups: [], shortfalls: shortfallsOf(model, bySession, byVolunteer) };
   for (const session of model.sessions) {
-    const assigned = bySession.get(session.id) ?? new Set<string>();
     const ruled = model.ruled(session.id);
     const own = (volunteerId: string) => byVolunteer.get(volunteerId) ?? [];
-    const backups = rankVolunteers(model.candidates(session.id).filter(volunteer => !assigned.has(volunteer.id)
-      && !model.blockers(own(volunteer.id), session.id, volunteer.id).length), session, counts,
+    const backups = rankVolunteers(model.candidates(session.id).filter(volunteer => isBackup(model, own(volunteer.id), session.id, volunteer.id)), session, counts,
     volunteerId => ruled && model.weekLoad(own(volunteerId), volunteerId, session.id) >= weeklyLimit);
     output.backups.push(...backups.map((volunteer, index) => ({ sessionId: session.id, volunteerId: volunteer.id, position: index + 1 })));
   }

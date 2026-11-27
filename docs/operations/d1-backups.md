@@ -28,6 +28,15 @@ If any step fails, the run fails and turns red on the Actions tab. A failed expo
 
 The log contains only the export size, the object key, the number of exports kept and deleted, and, on failure, the failing stage with its HTTP status and numeric Cloudflare error codes. It never prints database contents, the export's signed download link, Cloudflare error text, or credentials. Wrangler's `d1 export --remote` prints the signed download link, so the workflow calls the API directly instead. [`test/unit/d1-backup.test.ts`](../../test/unit/d1-backup.test.ts) and [`test/unit/d1-backup-workflow.test.ts`](../../test/unit/d1-backup-workflow.test.ts) enforce these rules.
 
+## Token scope: a deliberate deviation from issue #22
+
+Issue #22 asked for a token scoped only to exporting this one D1 database. That is not possible: Cloudflare API tokens cannot be limited to a single D1 database, and the export endpoint needs **Account → D1 → Edit**, because an export locks the database. The token therefore reaches every D1 database in the account, including writes. The deviation is accepted deliberately, and these mitigations apply:
+
+- **Protected GitHub environment.** The token lives only in the `d1-backup` environment, whose deployment branches are restricted to `main`, and a required reviewer approves the first run and any later run after the workflow or token changes. The secret is not available to other workflows, branches or pull requests.
+- **Token expiry.** The token has an expiry date and is rotated before it passes. A leaked token stops working on its own.
+- **R2 limited to one bucket.** The token's R2 permission applies to the backup bucket only, with no bucket-management or account-wide R2 grant.
+- **A dedicated account.** Keep other D1 databases holding unrelated data out of this account, or accept that the token can reach them.
+
 ## Operator setup: explicit approval required
 
 The implementation creates no Cloudflare or GitHub resources. Each step below is an operator action.
@@ -40,7 +49,7 @@ The implementation creates no Cloudflare or GitHub resources. Each step below is
    ```
 
 2. **Create the API token.** In the Cloudflare dashboard, create a custom API token restricted to this account:
-   - **Account → D1 → Edit.** The D1 export endpoint requires write access because it locks the database. Cloudflare cannot limit D1 permissions to one database, so this is the narrowest grant that can export. Keep the account free of other D1 databases holding unrelated data, or accept that the token can reach them.
+   - **Account → D1 → Edit.** The D1 export endpoint requires write access because it locks the database. Cloudflare cannot limit D1 permissions to one database, so this is the narrowest grant that can export; see [Token scope](#token-scope-a-deliberate-deviation-from-issue-22).
    - **R2 object read and write, applied to the backup bucket only.** Read is for listing during pruning; write is for upload and delete. Grant no bucket-management or account-wide R2 permission.
    - Set an expiry date and rotate the token before it expires.
 

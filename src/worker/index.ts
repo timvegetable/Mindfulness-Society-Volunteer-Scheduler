@@ -36,7 +36,7 @@ export default {
     }
     message.ack();
   },
-  async fetch(request: Request, env: Bindings): Promise<Response> {
+  async fetch(request: Request, env: Bindings, context: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/calendar' || url.pathname.startsWith('/calendar/')) {return personalCalendarFeed(request, env);}
     if (url.pathname === '/api/schedule') {
@@ -105,7 +105,7 @@ export default {
           authentication = makeReadSessionAuth(env.SCHEDULE_READER);
         } else if (envelope.credential.startsWith('r2.') || envelope.credential.startsWith('g1.')) {return failure('UNAUTHORIZED', 'Google sign-in is required for this operation.', 401);}
       }
-      const response = await Effect.runPromise(dispatchResponse(body, appConfig(env)).pipe(Effect.provide(liveServices(env, authentication))));
+      const response = await Effect.runPromise(dispatchResponse(body, appConfig(env)).pipe(Effect.provide(liveServices(env, authentication, context))));
       return new Response(response, { headers });
     } catch {
       return failure('INTERNAL_ERROR', 'An unexpected error occurred.', 500);

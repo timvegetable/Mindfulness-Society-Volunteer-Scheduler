@@ -1,8 +1,8 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { availabilityForSessions, eligibleVolunteer, instantMilliseconds } from './availability';
+import { availabilityForSessions, eligibleVolunteer, instantMilliseconds, rangesOverlap } from './availability';
 import { applicationTimeZone } from './models';
 import type { ProposedAssignment, Session, Snapshot, Volunteer } from './models';
-import { currentAssignments, isSchedulable, schedulableSessions } from './scheduler';
+import { currentAssignments, isSchedulable, schedulableSessions, workedAssignments } from './scheduler';
 
 /** Sessions dated on or after this New York date follow the rules below; the deployment setting overrides it. */
 export const defaultCutoverDate = '2027-01-01';
@@ -45,8 +45,8 @@ export interface ScheduleModel {
    */
   readonly frozen: ReadonlyArray<ProposedAssignment>;
   /**
-   * Published assignments on sessions after the cutover that already started in the run's week. They are not
-   * part of a proposal but count toward weekly loads, overlaps and travel buffers.
+   * Assignments worked on sessions after the cutover that already started in the run's week, from whichever
+   * revision staffed them. They are not part of a proposal but count toward weekly loads, overlaps and travel buffers.
    */
   readonly context: ReadonlyArray<ProposedAssignment>;
   /** Whether the session is dated on or after the cutover, where the new rules apply. */
@@ -122,10 +122,9 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
   const thisWeek = today.subtract({ days: today.dayOfWeek - 1 }).toString();
   const runAssignments = currentAssignments(snapshot).filter(assignment => assignment.status === 'assigned')
     .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
-  const context = runAssignments.filter(assignment => {
-    const session = allSessions.get(assignment.sessionId);
-    return !!session && session.status !== 'cancelled' && ruled(session) && timing(session).start <= now.epochMilliseconds && timing(session).week === thisWeek;
-  });
+  const workedSessions = new Set(snapshot.sessions.filter(session => session.status !== 'cancelled' && ruled(session)
+    && timing(session).start <= now.epochMilliseconds && timing(session).week === thisWeek).map(session => session.id));
+  const context = workedAssignments(snapshot, workedSessions);
   const weekLoad = (assignments: ReadonlyArray<ProposedAssignment>, volunteerId: string, session: Session) => {
     const week = timing(session).week;
     const counted = new Set<string>();
@@ -156,7 +155,7 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
       const other = allSessions.get(assignment.sessionId);
       if (!other || other.status === 'cancelled') {continue;}
       const times = timing(other);
-      if (times.start < own.end && own.start < times.end) {found.push(violation('overlap', other.id));}
+      if (rangesOverlap(times.start, times.end, own.start, own.end)) {found.push(violation('overlap', other.id));}
       else if (ruled(session) && ruled(other)
         && (times.start >= own.end ? times.start - own.end : own.start - times.end) < travelBufferMinutes(session, other) * 60_000) {
         found.push(violation('travel-buffer', other.id));
@@ -201,6 +200,16 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
   };
 }
 
+/**
+ * Whether `volunteerId` could take `sessionId` as a backup: no hard rule would stop them given `own`, their own
+ * assignments. A volunteer already in the session is not a backup (the placement would be a duplicate), and a full
+ * session or a rank-3 pair does not rule one out, as the assigned volunteer may cancel. The one owner of backup
+ * eligibility, for the backup lists and the "no backup" score level alike.
+ */
+export function isBackup(model: ScheduleModel, own: ReadonlyArray<ProposedAssignment>, sessionId: string, volunteerId: string): boolean {
+  return !model.blockers(own, sessionId, volunteerId).length;
+}
+
 /** Assignments in session start order, then session and volunteer ID, so results never depend on input order. */
 function canonicalOrder(order: ReadonlyMap<string, number>, assignments: ReadonlyArray<ProposedAssignment>): Array<ProposedAssignment> {
   return [...assignments].sort((a, b) => (order.get(a.sessionId) ?? Infinity) - (order.get(b.sessionId) ?? Infinity)
@@ -209,9 +218,10 @@ function canonicalOrder(order: ReadonlyMap<string, number>, assignments: Readonl
 
 /**
  * Every hard-rule violation in a proposed set of assignments. Each assignment is checked against those
- * before it in canonical order, so a pairwise conflict is reported once, on the later assignment.
+ * before it in canonical order, so a pairwise conflict is reported once, on the later assignment. Frozen
+ * assignments must stay unless `freeze` is false, which only a restore may choose.
  */
-export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>): Array<Violation> {
+export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>, freeze = true): Array<Violation> {
   const placed = new PlacedAssignments();
   const ordered = canonicalOrder(model.order, assignments);
   const found: Array<Violation> = [];
@@ -220,30 +230,31 @@ export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
     placed.add(assignment);
   }
   const kept = new Set(ordered.map(assignmentKey));
-  for (const assignment of model.frozen) {
+  for (const assignment of freeze ? model.frozen : []) {
     if (!kept.has(assignmentKey(assignment))) {found.push({ rule: 'frozen-dropped', ...assignment });}
   }
   return found;
 }
 
 /**
- * The assignments of `proposed` that can stand beside the published ones every proposal must keep
- * (`model.frozen`), placed in canonical order; each of the others comes back with the hard rules that rule it out.
- * `admitted` is canonical order and always passes `checkSchedule`.
+ * The assignments of each priority group that can stand beside those admitted before it, placed in canonical
+ * order within the group; each of the others comes back with the hard rules that rule it out. `admitted` is
+ * canonical order and always passes `checkSchedule` without the freeze.
  */
-export function admitAssignments(model: ScheduleModel, proposed: ReadonlyArray<ProposedAssignment>): {
+export function admitAssignments(model: ScheduleModel, ...priorities: ReadonlyArray<ReadonlyArray<ProposedAssignment>>): {
   admitted: Array<ProposedAssignment>; rejected: Array<{ assignment: ProposedAssignment; violations: Array<Violation> }>;
 } {
   const placed = new PlacedAssignments();
   const taken = new Set<string>();
-  const admitted = [...model.frozen];
-  for (const assignment of model.frozen) {placed.add(assignment); taken.add(assignmentKey(assignment));}
+  const admitted: Array<ProposedAssignment> = [];
   const rejected: Array<{ assignment: ProposedAssignment; violations: Array<Violation> }> = [];
-  for (const assignment of canonicalOrder(model.order, proposed)) {
-    if (taken.has(assignmentKey(assignment))) {continue;}
-    const violations = model.blockers(placed.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId);
-    if (violations.length) {rejected.push({ assignment, violations });}
-    else {placed.add(assignment); taken.add(assignmentKey(assignment)); admitted.push(assignment);}
+  for (const proposed of priorities) {
+    for (const assignment of canonicalOrder(model.order, proposed)) {
+      if (taken.has(assignmentKey(assignment))) {continue;}
+      const violations = model.blockers(placed.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId);
+      if (violations.length) {rejected.push({ assignment, violations });}
+      else {placed.add(assignment); taken.add(assignmentKey(assignment)); admitted.push(assignment);}
+    }
   }
   return { admitted: canonicalOrder(model.order, admitted), rejected };
 }
@@ -267,7 +278,7 @@ export const scoreLevels = [
   'workload',
   /** 7. Consecutive weeks in which one volunteer has two or more sessions in both. */
   'backToBackHeavyWeeks',
-  /** 8. Upcoming sessions needing staff with no eligible, available, unassigned and non-overlapping backup. */
+  /** 8. Upcoming sessions needing staff with no backup: an eligible, available, unassigned volunteer no hard rule rules out (`isBackup`). */
   'sessionsWithoutBackup',
 ] as const;
 /** Objective levels in `scoreLevels` order, each lower-is-better; compare with `compareScores`, never weight them. */
@@ -316,8 +327,7 @@ export function scoreSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
     if (session.requiredStaffCount === 0) {continue;}
     if (count === 0) {emptySessions++;}
     unfilledPositions += Math.max(0, session.requiredStaffCount - count);
-    if (!model.candidates(session.id).some(volunteer => !keys.has(assignmentKey({ sessionId: session.id, volunteerId: volunteer.id }))
-      && !model.blockers(byVolunteer.get(volunteer.id) ?? [], session.id, volunteer.id).some(violation => violation.rule === 'overlap'))) {sessionsWithoutBackup++;}
+    if (!model.candidates(session.id).some(volunteer => isBackup(model, byVolunteer.get(volunteer.id) ?? [], session.id, volunteer.id))) {sessionsWithoutBackup++;}
   }
   const overLimit = [...ruledWeeks.values()].map(byWeek => [...byWeek.values()].reduce((sum, sessions) => sum + Math.max(0, sessions.size - weeklyLimit), 0));
   const kept = model.published.filter(assignment => keys.has(assignmentKey(assignment))).length;

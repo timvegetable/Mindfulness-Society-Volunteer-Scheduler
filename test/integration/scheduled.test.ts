@@ -3,6 +3,7 @@ import { synchronize, synchronizationSystemActor } from '../../src/worker/synchr
 import { testConfig } from '../helpers/application';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../../src/worker';
+import { executionContext } from '../helpers/execution';
 import type { SyncMessage } from '../../src/worker/synchronizationJobs';
 import type { Bindings } from '../../src/worker/runtime/live';
 import { MAX_IMPORT_BYTES } from '../../src/worker/services/WhenIsGoodClient';
@@ -47,7 +48,7 @@ describe('actual Worker scheduled boundary with synthetic external services and 
   it('reaches the shared workflow without Google or email and deduplicates redelivered events', async () => {
     const { app, env, event, run } = await runtime();
     const legacyConfig = { ...env, TIME_ZONE: 'Europe/London' };
-    const clientConfig = await worker.fetch(new Request('https://scheduler.test/client-config'), legacyConfig);
+    const clientConfig = await worker.fetch(new Request('https://scheduler.test/client-config'), legacyConfig, executionContext());
     expect(await clientConfig.json()).toMatchObject({ timeZone: 'America/New_York' });
     vi.stubGlobal('fetch', async (url: string) => {
       expect(url).toBe('https://whenisgood.net/d7y3d5c/results/mx8t23j');
@@ -99,7 +100,7 @@ describe('actual Worker scheduled boundary with synthetic external services and 
   it('does not expose system synchronization authority through the HTTP Worker entry', async () => {
     const { env } = await runtime();
     const response = await worker.fetch(new Request('https://scheduler.test/api', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operation: 'system.sync', payload: {}, credential: 'system:whenIsGood' }) }), env);
+      body: JSON.stringify({ operation: 'system.sync', payload: {}, credential: 'system:whenIsGood' }) }), env, executionContext());
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
   });
   it('synchronizes a large roster atomically within an emulated free-plan D1 query budget', async () => {

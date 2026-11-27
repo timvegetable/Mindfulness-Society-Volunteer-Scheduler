@@ -1,17 +1,18 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { eligibleVolunteer } from './availability';
+import { eligibleVolunteer, instantMilliseconds } from './availability';
 import { applicationTimeZone, emptySnapshot } from './models';
 import type { AvailabilityException, ProposedAssignment, RecurringInterval, ScheduleOutput, Session, Snapshot, Volunteer } from './models';
 import { admitAssignments, checkSchedule, scheduleModel } from './schedule-rules';
 import type { RuleName, RuleSettings, Violation } from './schedule-rules';
-import { currentAssignments, currentRun, deriveSchedule, generateSchedule } from './scheduler';
+import { currentAssignments, currentRun, deriveSchedule, generateSchedule, workedAssignments } from './scheduler';
 import { optimizeSchedule, searchBudget } from './schedule-search';
 import type { SearchReport } from './schedule-search';
 
 /**
  * Everything the administrator's browser needs to propose a schedule: the sessions from the start of the current
  * New York week (earlier ones cannot affect a proposal), eligible volunteers with their availability, and the
- * assignments of the current published schedule. `now` and `cutoverDate` are the server's, so every browser
+ * assignments of the current published schedule, plus those of sessions already worked this week that an earlier
+ * revision staffed. `now` and `cutoverDate` are the server's, so every browser
  * evaluates the same rules at the same instant.
  */
 export interface SchedulingInputs extends RuleSettings {
@@ -22,6 +23,14 @@ export interface SchedulingInputs extends RuleSettings {
   recurringAvailability: ReadonlyArray<RecurringInterval>;
   availabilityExceptions: ReadonlyArray<AvailabilityException>;
   published: ReadonlyArray<ProposedAssignment>;
+}
+
+/** Assignments of sessions that started this week and that the current revision no longer holds, so the browser still counts them. */
+function workedEarlier(snapshot: Snapshot, sessions: ReadonlyArray<Session>, now: string): Array<ProposedAssignment> {
+  const instant = Temporal.Instant.from(now).epochMilliseconds;
+  const current = new Set(currentAssignments(snapshot).map(row => row.sessionId));
+  const started = new Set(sessions.flatMap(session => !current.has(session.id) && instantMilliseconds(session.date, session.start, session.timeZone) <= instant ? [session.id] : []));
+  return workedAssignments(snapshot, started);
 }
 
 export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): SchedulingInputs {
@@ -37,8 +46,8 @@ export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): Sc
     sessions, volunteers,
     recurringAvailability: snapshot.recurringAvailability.filter(row => volunteerIds.has(row.volunteerId)),
     availabilityExceptions: snapshot.availabilityExceptions.filter(row => volunteerIds.has(row.volunteerId) && row.date >= weekStart),
-    published: currentAssignments(snapshot).filter(row => row.status === 'assigned' && sessionIds.has(row.sessionId))
-      .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })),
+    published: [...currentAssignments(snapshot).filter(row => row.status === 'assigned' && sessionIds.has(row.sessionId))
+      .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })), ...workedEarlier(snapshot, sessions, settings.now)],
   };
 }
 
@@ -61,8 +70,7 @@ export function inputsSnapshot(inputs: SchedulingInputs): Snapshot {
 
 /**
  * The proposal the browser makes from the preview inputs: the seed allocator's schedule, improved for sessions
- * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive;
- * use `proposeSchedule` to run it in one go.
+ * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive.
  */
 export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget): Generator<void, Proposal> {
   const snapshot = inputsSnapshot(inputs);
@@ -71,14 +79,6 @@ export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget)
   const { assignments, report } = yield* optimizeSchedule(model, seed.assignments, budget);
   return assignments === seed.assignments ? { ...seed, search: report } : { assignments: [...assignments], ...deriveSchedule(snapshot, model, assignments), search: report };
 }
-export function proposeSchedule(inputs: SchedulingInputs, budget = searchBudget): Proposal {
-  const steps = proposalSearch(inputs, budget);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) {return step.value;}
-  }
-}
-
 /** Assignments grouped by session in first-seen order, which keeps a publish request well inside the 64 KiB limit. */
 export function groupAssignments(assignments: ReadonlyArray<ProposedAssignment>): Array<{ sessionId: string; volunteerIds: Array<string> }> {
   const groups = new Map<string, Array<string>>();
@@ -103,12 +103,13 @@ export interface ProposalReview {
 /**
  * The one check every publication passes, whether from a preview or a restore: sessions that have started are
  * dropped, every hard rule is checked on the rest, and backups and shortfalls are derived from what is accepted.
+ * A `restore` is the only mode that may replace assignments the freeze would keep.
  */
-export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, proposed: ReadonlyArray<ProposedAssignment>): ProposalReview {
+export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, proposed: ReadonlyArray<ProposedAssignment>, mode: 'publish' | 'restore' = 'publish'): ProposalReview {
   const model = scheduleModel(snapshot, settings);
   const accepted = proposed.filter(assignment => !model.hasStarted(assignment.sessionId));
   const dropped = proposed.filter(assignment => model.hasStarted(assignment.sessionId));
-  const violations = checkSchedule(model, accepted);
+  const violations = checkSchedule(model, accepted, mode === 'publish');
   return { accepted, dropped, violations, derived: violations.length ? null : deriveSchedule(snapshot, model, accepted) };
 }
 
@@ -116,10 +117,10 @@ export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, propo
 export interface RestoreDrop extends ProposedAssignment { reasons: Array<'started' | RuleName> }
 /** What restoring an earlier revision publishes, and what it leaves out or keeps instead. */
 export interface RestorePlan {
-  /** The assignments to publish through `reviewProposal`: the restored ones that are still valid, plus the published ones that must be kept. */
+  /** The assignments to publish through `reviewProposal` in restore mode: the restored ones that are still valid, plus the published ones kept on sessions the revision did not staff. */
   assignments: Array<ProposedAssignment>;
   dropped: Array<RestoreDrop>;
-  /** Published assignments the rules keep although the restored revision does not have them. */
+  /** Frozen published assignments kept because the restored revision did not staff their session. */
   kept: Array<ProposedAssignment>;
   /** How `assignments` differ from the published schedule on upcoming sessions. */
   added: Array<ProposedAssignment>;
@@ -128,26 +129,31 @@ export interface RestorePlan {
 
 const key = ({ sessionId, volunteerId }: ProposedAssignment) => `${sessionId}\0${volunteerId}`;
 /**
- * Turns the assignments of an earlier revision into a proposal that passes `reviewProposal`: sessions that have
- * started and anything no longer valid are dropped rather than rejecting the restore, and what is dropped is
- * left unstaffed, which `reviewProposal` then reports as a shortfall.
+ * Turns the assignments of an earlier revision into a proposal that passes `reviewProposal` in restore mode. The
+ * restored assignments replace frozen ones wherever they are still valid, so the freeze does not apply to them;
+ * every other hard rule does. Sessions that have started and anything no longer valid are dropped rather than
+ * rejecting the restore, and what is dropped is left unstaffed, which `reviewProposal` then reports as a
+ * shortfall. Frozen assignments on sessions the revision did not staff stay, if the restored ones allow them.
  */
 export function restoreProposal(snapshot: Snapshot, settings: RuleSettings, revision: ReadonlyArray<ProposedAssignment>): RestorePlan {
   const model = scheduleModel(snapshot, settings);
   const started = revision.filter(assignment => model.hasStarted(assignment.sessionId));
-  const { admitted, rejected } = admitAssignments(model, revision.filter(assignment => !model.hasStarted(assignment.sessionId)));
-  const restored = new Set(revision.map(key)), proposed = new Set(admitted.map(key)), published = new Set(model.published.map(key));
+  const restoring = revision.filter(assignment => !model.hasStarted(assignment.sessionId));
+  const staffed = new Set(revision.map(assignment => assignment.sessionId));
+  const { admitted, rejected } = admitAssignments(model, restoring, model.frozen.filter(assignment => !staffed.has(assignment.sessionId)));
+  const proposed = new Set(admitted.map(key)), published = new Set(model.published.map(key)), restored = new Set(restoring.map(key));
   return {
     assignments: admitted,
     dropped: [...started.map(assignment => ({ ...assignment, reasons: ['started' as const] })),
-      ...rejected.map(({ assignment, violations }) => ({ ...assignment, reasons: [...new Set(violations.map(violation => violation.rule))] }))],
-    kept: model.frozen.filter(assignment => !restored.has(key(assignment))),
+      ...rejected.filter(({ assignment }) => restored.has(key(assignment)))
+        .map(({ assignment, violations }) => ({ ...assignment, reasons: [...new Set(violations.map(violation => violation.rule))] }))],
+    kept: admitted.filter(assignment => !staffed.has(assignment.sessionId)),
     added: admitted.filter(assignment => !published.has(key(assignment))),
     removed: model.published.filter(assignment => !proposed.has(key(assignment))),
   };
 }
 
-/** The request that publishes `assignments` as proposed from `preview`, which fences it on what the preview read. */
-export function publicationRequest(preview: { schedulingInputRevision: number; publishedRevision: number }, assignments: ReadonlyArray<ProposedAssignment>) {
-  return { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, assignments: groupAssignments(assignments) };
+/** The request that publishes `assignments` as proposed from `preview`, which fences it on what the preview read, including the cutover date it used. */
+export function publicationRequest(preview: { schedulingInputRevision: number; publishedRevision: number; cutoverDate: string }, assignments: ReadonlyArray<ProposedAssignment>) {
+  return { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, cutoverDate: preview.cutoverDate, assignments: groupAssignments(assignments) };
 }

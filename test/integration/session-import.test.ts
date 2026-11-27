@@ -84,6 +84,16 @@ describe('administrator session CSV import', () => {
     expect(await app.read()).toEqual(before);
   });
 
+  it('says an inactive center is inactive, not unknown, and still rejects the row', async () => {
+    const app = await application();
+    await app.db.prepare("UPDATE centers SET active = 0 WHERE id = 'center-2'").run();
+    const file = csv('center,south center,Spring sit,2027-01-25,12:00,13:00,2');
+    const preview = success(await app.request('admin.import.sessions.preview', { csv: file }));
+    expect(preview.errors).toEqual([{ row: 2, message: 'Center "south center" is inactive.' }]);
+    expect(preview.sessions).toEqual([]);
+    expect(await app.request('admin.import.sessions.promote', { csv: file })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+  });
+
   it('lists every error in the file by row number', async () => {
     const app = await application();
     const preview = success(await app.request('admin.import.sessions.preview', { csv: csv(

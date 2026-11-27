@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { operations, isMutation } from '../../src/shared/api/operations';
 import type { Operation } from '../../src/shared/api/operations';
-import { proposeSchedule } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 import { applySql } from '../helpers/database';
 import { publishProposal } from '../helpers/schedule';
 import { createApplication, addPublishedFixture, success, interval, candidateInput } from '../helpers/application';
@@ -20,8 +20,8 @@ const payloads: Record<Operation, unknown> = {
   'volunteer.availability.exception.create': { date: '2026-10-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: interval.timeZone },
   'volunteer.assignment.cancel': { assignmentId: 'assignment-1' },
   'volunteer.calendar.read': {}, 'volunteer.calendar.enable': {}, 'volunteer.calendar.reset': {}, 'volunteer.calendar.disable': {},
-  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': { schedulingInputRevision: 0, publishedRevision: 1, assignments: [{ sessionId: 'session-1', volunteerIds: ['volunteer-1'] }] }, 'admin.schedule.emails.read': {},
-  'admin.schedule.revisions': {}, 'admin.schedule.restore.preview': { outputRevision: 1 }, 'admin.schedule.restore': { outputRevision: 1, schedulingInputRevision: 0, publishedRevision: 2 },
+  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': { schedulingInputRevision: 0, publishedRevision: 1, cutoverDate: '2027-01-01', assignments: [{ sessionId: 'session-1', volunteerIds: ['volunteer-1'] }] }, 'admin.schedule.emails.read': {},
+  'admin.schedule.revisions': {}, 'admin.schedule.restore.preview': { outputRevision: 1 }, 'admin.schedule.restore': { outputRevision: 1, schedulingInputRevision: 0, publishedRevision: 2, plan: 'unreviewed' },
   'admin.import.whenIsGood.preview': {},
   'admin.import.whenIsGood.promote': {},
   'admin.import.sessions.preview': { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' },
@@ -58,7 +58,9 @@ describe('every role against every public operation on local D1', () => {
     // Revision 1 can be restored once a later revision is published.
     if (operation === 'admin.schedule.restore' || operation === 'admin.schedule.restore.preview') {await app.db.prepare("INSERT INTO scheduling_runs (id,input_revision,output_revision,status) VALUES ('later-run',0,2,'completed')").run();}
     if (actor === 'volunteer' && (operation === 'volunteer.calendar.reset' || operation === 'volunteer.calendar.disable')) {success(await app.request('volunteer.calendar.enable', {}, 'volunteer'));}
-    const result = await app.request(operation, payloads[operation], actor);
+    // A restore confirms the plan its preview issued.
+    const payload = operation === 'admin.schedule.restore' ? { ...(payloads[operation] as object), plan: success(await app.request('admin.schedule.restore.preview', { outputRevision: 1 }, actor)).plan } : payloads[operation];
+    const result = await app.request(operation, payload, actor);
     expect(result.ok, JSON.stringify(result)).toBe(true);
   });
   it.each(forbiddenMatrix)('$actor $operation allowed=false', async ({ actor, operation }) => {

@@ -10,20 +10,20 @@
       "searchMs": 0
     },
     "historical-scale": {
-      "seedMs": 120,
-      "searchMs": 1020
+      "seedMs": 100,
+      "searchMs": 960
     },
     "thin-roster": {
       "seedMs": 20,
-      "searchMs": 2110
+      "searchMs": 1980
     },
     "dense-small": {
-      "seedMs": 20,
-      "searchMs": 950
+      "seedMs": 10,
+      "searchMs": 790
     },
     "dense-large": {
-      "seedMs": 180,
-      "searchMs": 1570
+      "seedMs": 60,
+      "searchMs": 1200
     }
   }
 }

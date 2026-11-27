@@ -73,7 +73,7 @@ export const SessionCsvErrorSchema = object({ row: Schema.NullOr(revision), mess
 export const ScheduleRevisionCursorSchema = object({ outputRevision: revision, id: text });
 const reviewedAssignments = object({ sessionId: text, volunteerIds: Schema.Array(text) });
 /** What an administrator reviewed: the revisions the preview was computed from and the assignments it proposed. */
-const reviewedSchedule = object({ schedulingInputRevision: revision, publishedRevision: revision, assignments: Schema.Array(reviewedAssignments) });
+const reviewedSchedule = object({ schedulingInputRevision: revision, publishedRevision: revision, cutoverDate: date, assignments: Schema.Array(reviewedAssignments) });
 const empty = object({}).check(Schema.makeFilter((value) => typeof value === 'object' && value !== null && !Array.isArray(value) && Reflect.ownKeys(value).length === 0));
 const candidateUpdate = object({ candidateId: Schema.optionalKey(text), centerId: Schema.optionalKey(text), weekday: Schema.optionalKey(workday), start: Schema.optionalKey(time), end: Schema.optionalKey(time), timeZone: Schema.optionalKey(zone), requestedStaffCount: Schema.optionalKey(count), status: Schema.optionalKey(Schema.Literal('cancelled')) }).check(Schema.makeFilter((value) => {
   if (!value.candidateId && (!value.centerId || !value.weekday || !value.start || !value.end || !value.timeZone || value.status)) {return false;}
@@ -92,7 +92,7 @@ export const payloadSchemas = {
   'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': Schema.Union([reviewedSchedule, empty]), 'admin.schedule.emails.read': empty,
   'admin.schedule.revisions': object({ before: Schema.optionalKey(ScheduleRevisionCursorSchema) }),
   'admin.schedule.restore.preview': object({ outputRevision: revision }),
-  'admin.schedule.restore': object({ outputRevision: revision, schedulingInputRevision: revision, publishedRevision: revision }),
+  'admin.schedule.restore': object({ outputRevision: revision, schedulingInputRevision: revision, publishedRevision: revision, plan: text }),
   'admin.import.whenIsGood.preview': empty,
   'admin.import.whenIsGood.promote': empty,
   'admin.import.sessions.preview': object({ csv: Schema.String }),
@@ -129,7 +129,7 @@ export const resultSchemas = {
   'admin.schedule.read': scheduleResult, 'admin.schedule.rerun': scheduleResult, 'admin.schedule.restore': scheduleResult,
   'admin.schedule.revisions': object({ ...revisions, older: Schema.NullOr(ScheduleRevisionCursorSchema),
     revisions: Schema.Array(object({ outputRevision: revision, publishedAt: Schema.NullOr(Schema.String), publishedBy: Schema.NullOr(Schema.String) })) }),
-  'admin.schedule.restore.preview': object({ ...revisions, outputRevision: revision, publishedRevision: revision,
+  'admin.schedule.restore.preview': object({ ...revisions, outputRevision: revision, publishedRevision: revision, plan: text,
     added: Schema.Array(assignmentPair), removed: Schema.Array(assignmentPair), kept: Schema.Array(assignmentPair),
     dropped: Schema.Array(object({ sessionId: text, volunteerId: text, reasons: Schema.Array(Schema.Literals(['started', ...ruleNames])) })),
     shortfalls: Schema.Array(ShortfallSchema), sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema), centers: Schema.Array(SessionCenterSchema) }),

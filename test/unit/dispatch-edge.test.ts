@@ -2,6 +2,7 @@ import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { dispatchResponse } from '../../src/worker/api/dispatch';
 import { testConfig } from '../helpers/application';
+import { AfterResponse } from '../../src/worker/services/AfterResponse';
 import { AuthService } from '../../src/worker/services/AuthService';
 import { Clock } from '../../src/worker/services/Clock';
 import { Database, schedulingInputsChanged } from '../../src/worker/services/Database';
@@ -26,6 +27,7 @@ function harness() {
   let html = '<script>{"participants":[{"id":"p1","name":"Volunteer","email":"v@example.test","availability":[[1,"09:00","12:00"]]}]}</script>';
   let authDefect = false; let emailDefect = false;
   const layer = Layer.mergeAll(
+    Layer.succeed(AfterResponse, { run: work => Effect.sync(() => { void Effect.runPromise(work); }) }),
     Layer.succeed(AuthService, { verify: credential => authDefect ? Effect.die(new Error('private auth details')) : Effect.succeed({ email: credential, expiresAt: 2_000_000_000 }) }),
     Layer.succeed(Clock, { now: Effect.sync(() => new Date(now)) }),
     Layer.succeed(IdGenerator, { next: Effect.sync(() => `generated-${++ids}`) }),

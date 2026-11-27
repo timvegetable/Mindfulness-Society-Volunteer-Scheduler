@@ -1,7 +1,8 @@
 import { compareDataset } from '../comparison/compare';
 import { datasets } from '../comparison/datasets';
 import type { DatasetName } from '../comparison/datasets';
-import { proposalSearch, proposeSchedule } from '../../src/shared/domain/schedule-proposal';
+import { proposalSearch } from '../../src/shared/domain/schedule-proposal';
+import { proposeSchedule } from '../helpers/proposal';
 
 /** Drives the search as the client does: a timer tick before every slice, so the page can stay responsive. */
 async function timedSearch(name: DatasetName) {

@@ -3,7 +3,7 @@
     {
       "dataset": "historical-scale",
       "budget": 400000,
-      "work": 400097,
+      "work": 400267,
       "exhausted": true,
       "score": [
         0,
@@ -22,7 +22,7 @@
     {
       "dataset": "historical-scale",
       "budget": 600000,
-      "work": 600070,
+      "work": 600118,
       "exhausted": true,
       "score": [
         0,
@@ -41,8 +41,8 @@
     {
       "dataset": "historical-scale",
       "budget": 1500000,
-      "work": 1242911,
-      "exhausted": false,
+      "work": 1282676,
+      "exhausted": true,
       "score": [
         0,
         0,
@@ -60,7 +60,7 @@
     {
       "dataset": "historical-scale",
       "budget": 3000000,
-      "work": 1242911,
+      "work": 1283306,
       "exhausted": false,
       "score": [
         0,
@@ -79,7 +79,7 @@
     {
       "dataset": "thin-roster",
       "budget": 400000,
-      "work": 400090,
+      "work": 400176,
       "exhausted": true,
       "score": [
         0,
@@ -98,7 +98,7 @@
     {
       "dataset": "thin-roster",
       "budget": 600000,
-      "work": 600164,
+      "work": 600043,
       "exhausted": true,
       "score": [
         0,
@@ -117,7 +117,7 @@
     {
       "dataset": "thin-roster",
       "budget": 1500000,
-      "work": 1198329,
+      "work": 1242989,
       "exhausted": true,
       "score": [
         0,
@@ -136,7 +136,7 @@
     {
       "dataset": "thin-roster",
       "budget": 3000000,
-      "work": 1440366,
+      "work": 1522807,
       "exhausted": true,
       "score": [
         0,
@@ -155,56 +155,56 @@
     {
       "dataset": "dense-small",
       "budget": 400000,
-      "work": 400118,
+      "work": 400474,
       "exhausted": true,
       "score": [
         0,
-        7,
-        7,
         0,
-        17,
-        7,
-        30,
-        6,
-        137,
         0,
-        5
+        2,
+        25,
+        0,
+        35,
+        11,
+        117,
+        0,
+        12
       ]
     },
     {
       "dataset": "dense-small",
       "budget": 600000,
-      "work": 600048,
+      "work": 600415,
       "exhausted": true,
       "score": [
         0,
-        7,
-        7,
         0,
-        17,
-        7,
-        30,
-        6,
-        137,
         0,
-        5
+        2,
+        24,
+        0,
+        35,
+        11,
+        117,
+        0,
+        12
       ]
     },
     {
       "dataset": "dense-small",
       "budget": 1500000,
-      "work": 1500211,
+      "work": 1500634,
       "exhausted": true,
       "score": [
         0,
-        5,
-        5,
+        0,
+        0,
+        2,
+        23,
         1,
-        18,
-        5,
-        31,
-        7,
-        130,
+        35,
+        11,
+        117,
         0,
         0
       ]
@@ -212,37 +212,37 @@
     {
       "dataset": "dense-small",
       "budget": 3000000,
-      "work": 3000303,
+      "work": 3000149,
       "exhausted": true,
       "score": [
         0,
-        5,
-        5,
         0,
-        18,
-        5,
-        32,
-        8,
-        133,
         0,
-        5
+        1,
+        23,
+        0,
+        36,
+        12,
+        120,
+        0,
+        21
       ]
     },
     {
       "dataset": "dense-large",
       "budget": 400000,
-      "work": 400053,
+      "work": 401268,
       "exhausted": true,
       "score": [
         9,
-        50,
-        50,
-        23,
-        111,
-        16,
-        93,
-        21,
-        475,
+        4,
+        4,
+        64,
+        139,
+        7,
+        76,
+        24,
+        260,
         0,
         0
       ]
@@ -250,18 +250,18 @@
     {
       "dataset": "dense-large",
       "budget": 600000,
-      "work": 600064,
+      "work": 601152,
       "exhausted": true,
       "score": [
         9,
-        50,
-        50,
-        23,
-        111,
-        16,
-        93,
-        21,
-        475,
+        4,
+        4,
+        64,
+        139,
+        7,
+        76,
+        24,
+        260,
         0,
         0
       ]
@@ -269,18 +269,18 @@
     {
       "dataset": "dense-large",
       "budget": 1500000,
-      "work": 1500161,
+      "work": 1505117,
       "exhausted": true,
       "score": [
-        9,
-        50,
-        50,
-        23,
-        111,
-        14,
-        93,
-        21,
-        475,
+        10,
+        4,
+        4,
+        64,
+        139,
+        5,
+        76,
+        25,
+        260,
         0,
         0
       ]
@@ -288,18 +288,18 @@
     {
       "dataset": "dense-large",
       "budget": 3000000,
-      "work": 3000116,
+      "work": 3001030,
       "exhausted": true,
       "score": [
-        8,
-        50,
-        50,
-        22,
-        111,
-        15,
-        94,
-        22,
-        478,
+        9,
+        5,
+        5,
+        63,
+        139,
+        7,
+        77,
+        25,
+        265,
         0,
         0
       ]

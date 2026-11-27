@@ -71,7 +71,8 @@ export function planSessionCsv(text: string, centers: ReadonlyArray<Center>, exi
     plan.errors.push({ row: null, message: `The file has more than ${maxSessionCsvRows} session rows. Split it into smaller files.` });
     return plan;
   }
-  const centersByName = new Map(centers.flatMap(center => center.active ? [[center.name.trim().toLowerCase(), center] as const] : []));
+  // An active center wins over an inactive one with the same name.
+  const centersByName = new Map([...centers].sort((a, b) => Number(a.active) - Number(b.active)).map(center => [center.name.trim().toLowerCase(), center] as const));
   const present = new Set(existing.map(sessionKey));
   const seen = new Map<string, number>();
   for (const { row, fields } of rows) {
@@ -85,6 +86,7 @@ export function planSessionCsv(text: string, centers: ReadonlyArray<Center>, exi
     const center = centersByName.get(centerName.toLowerCase());
     if (kind === 'center' && !centerName) {fail('Center is required for a center session.');}
     else if (kind === 'center' && !center) {fail(`Center "${centerName}" does not match an active center.`);}
+    else if (kind === 'center' && !center!.active) {fail(`Center "${centerName}" is inactive.`);}
     else if (kind === 'univ100' && centerName) {fail('Leave center blank for a univ100 class.');}
     if (!value('title')) {fail('Title is required.');}
     if (!isISODate(value('date'))) {fail('Date must be a real date in YYYY-MM-DD format.');}
