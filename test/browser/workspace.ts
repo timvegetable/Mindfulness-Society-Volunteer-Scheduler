@@ -73,7 +73,12 @@ let schedule: ResultOf<'admin.schedule.read'> = {
 if (new URLSearchParams(location.search).has('reference')) {
   const referenceSessions = sessions.slice(0, 5).map((session, i) => ({ ...session, status: i === 2 ? 'cancelled' as const : 'locked' as const }));
   const referenceAssignments = [1, 4].flatMap(i => [0, 1].map(j => ({ id: `synthetic-a${i}-${j}`, sessionId: sessions[i]!.id, volunteerId: volunteers[j]!.id, scheduleRevision: 1, status: 'assigned' as const })));
-  schedule = { ...schedule, sessions: referenceSessions, assignments: referenceAssignments, run: { id: 'synthetic-run', inputRevision: 1, outputRevision: 1, status: 'completed', assignmentIds: referenceAssignments.map(item => item.id), backupIds: [], shortfalls: [] } };
+  const referenceShortfalls = [
+    { sessionId: sessions[0]!.id, required: 2, assigned: 0, missing: 2, reasons: { available: 3, counts: { 'weekly-limit': 2, 'travel-buffer': 1 } } },
+    // Saved before reasons were recorded.
+    { sessionId: sessions[3]!.id, required: 2, assigned: 0, missing: 2 },
+  ];
+  schedule = { ...schedule, shortfalls: referenceShortfalls, sessions: referenceSessions, assignments: referenceAssignments, run: { id: 'synthetic-run', inputRevision: 1, outputRevision: 1, status: 'completed', assignmentIds: referenceAssignments.map(item => item.id), backupIds: [], shortfalls: [] } };
 }
 // Synthetic dates and staffing mirror the supplied diff reference's structure.
 const diffReference = new URLSearchParams(location.search).has('diff-reference');
@@ -232,6 +237,24 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       return Response.json({ ok: false, error: { code: 'CONFLICT', message: 'The schedule breaks 2 scheduling rules. Review the list, then preview the schedule again.',
         details: { violations: [{ rule: 'weekly-ceiling', sessionId: first!.id, volunteerId: volunteers[0]!.id }, { rule: 'overlap', sessionId: second!.id, volunteerId: volunteers[1]!.id, otherSessionId: first!.id }], total: 2 } } });
     }
+    case 'admin.schedule.revisions': {
+      // 55 synthetic versions, newest first, 50 to a page like the Worker; the cursor is the last revision shown.
+      const before = Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).before?.outputRevision ?? 56;
+      const page = Array.from({ length: Math.min(50, before - 1) }, (_, i) => ({ outputRevision: before - 1 - i, publishedAt: '2026-10-04T12:00:00.000Z', publishedBy: i % 2 ? null : 'admin@example.test' }));
+      const last = page.at(-1)!.outputRevision;
+      data = { ...revisions, revisions: page, older: last > 1 ? { outputRevision: last, id: `synthetic-run-${last}` } : null }; break;
+    }
+    case 'admin.schedule.restore.preview': {
+      const [first, second] = schedule.sessions;
+      data = { ...revisions, outputRevision: Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).outputRevision, publishedRevision: 55,
+        added: [{ sessionId: first!.id, volunteerId: volunteers[1]!.id }], removed: [{ sessionId: first!.id, volunteerId: volunteers[0]!.id }], kept: [],
+        dropped: [{ sessionId: second!.id, volunteerId: volunteers[2]!.id, reasons: ['unavailable'] }], shortfalls: [{ sessionId: second!.id, required: 2, assigned: 0, missing: 2 }],
+        sessions: [first!, second!], volunteers: volunteers.slice(0, 3), centers: [sessionCenter] }; break;
+    }
+    case 'admin.schedule.restore': {
+      if (request.expectedRevision !== revisions.dataRevision) {return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });}
+      revisions.dataRevision++; data = { ...schedule, ...revisions }; break;
+    }
     case 'admin.insights.read': data = insights; break;
     case 'center.candidate.read': data = candidates; break;
     case 'admin.volunteer.read': data = { ...revisions, volunteers: roster, ...historyPage(null) }; break;
@@ -296,7 +319,7 @@ document.querySelector('#check-layout')!.addEventListener('click', () => {
   check(innerWidth === expectedWidth && innerHeight === expectedHeight, 'Actual viewport differs from expected dimensions');
   check(document.querySelector('.content')?.getAttribute('aria-busy') === 'false', 'Page has not finished rendering');
   check(document.documentElement.scrollWidth <= document.documentElement.clientWidth, 'Page expands horizontally');
-  const regions = [...document.querySelectorAll<HTMLElement>('#app .table-scroll')].filter(region => !region.closest('details:not([open])'));
+  const regions = [...document.querySelectorAll<HTMLElement>('#app .table-scroll')].filter(region => !region.closest('details:not([open])') && !region.closest('.schedule-versions'));
   const emptyChanges = document.querySelector('.schedule-segments button[aria-pressed="true"]')?.textContent === 'Changes · 0';
   check(regions.length > 0 || emptyChanges, 'No table present');
   const tables = regions.map(region => {
@@ -332,4 +355,4 @@ window.google = { accounts: { id: {
   initialize({ callback }) { queueMicrotask(() => callback({ credential: 'synthetic-only' })); },
   renderButton() {}, disableAutoSelect() {},
 } } };
-await startClient({ fetch: fixtureFetch, confirm: message => message.startsWith('Remove ') || (query.has('reject-publish') && message.startsWith('Publish this reviewed schedule')), prompt: () => null });
+await startClient({ fetch: fixtureFetch, confirm: message => message.startsWith('Remove ') || message.startsWith('Restore version ') || (query.has('reject-publish') && message.startsWith('Publish this reviewed schedule')), prompt: () => null });

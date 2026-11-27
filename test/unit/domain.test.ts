@@ -151,12 +151,12 @@ describe('deterministic scheduler', () => {
   it.each([0, 1, 2])('fills requested staff count %i', (count) => expect(generateSchedule(snapshot(undefined, [session('s1', count)]), now).assignments).toHaveLength(count));
   it('never double-books overlapping sessions and orders sessions deterministically', () => {
     const input = snapshot([volunteer('a')], [session('s2', 1, '10:30', '11:30'), session()]);
-    expect(generateSchedule(input, now)).toEqual({ assignments: [{ sessionId: 's1', volunteerId: 'a' }], backups: [], shortfalls: [{ sessionId: 's2', required: 1, assigned: 0, missing: 1 }] });
+    expect(generateSchedule(input, now)).toEqual({ assignments: [{ sessionId: 's1', volunteerId: 'a' }], backups: [], shortfalls: [{ sessionId: 's2', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { 'covering-elsewhere': 1 } } }] });
   });
   it('allows adjacent sessions and emits explicit shortfalls', () => {
     const output = generateSchedule(snapshot([volunteer('a')], [session('s1', 2), session('s2', 1, '11:00', '12:00')]), now);
     expect(output.assignments).toHaveLength(2);
-    expect(output.shortfalls).toEqual([{ sessionId: 's1', required: 2, assigned: 1, missing: 1 }]);
+    expect(output.shortfalls).toEqual([{ sessionId: 's1', required: 2, assigned: 1, missing: 1, reasons: { available: 0, counts: {} } }]);
   });
   it('only schedules future locked center and confirmed class sessions', () => {
     const input = snapshot(undefined, [{ ...session('cancelled'), status: 'cancelled' }, { ...session('proposed'), status: 'proposed' }, { ...session('past'), date: '2026-10-03' }, { ...session('class'), kind: 'univ100', status: 'confirmed' }]);
@@ -271,7 +271,7 @@ describe('New York daylight-saving conversion across repeated calculations', () 
     expect(instantMilliseconds('2026-03-08', '02:30', zone)).toBe(Date.parse('2026-03-08T07:30:00Z'));
     const autumn = { ...session('fall-session', 1, '01:30', '02:30'), date: '2026-11-01' };
     for (let repeat = 0; repeat < 2; repeat++) {
-      expect(generateSchedule({ ...emptySnapshot(), sessions: [autumn] }, '2026-11-01T05:15:00Z').shortfalls).toEqual([{ sessionId: 'fall-session', required: 1, assigned: 0, missing: 1 }]);
+      expect(generateSchedule({ ...emptySnapshot(), sessions: [autumn] }, '2026-11-01T05:15:00Z').shortfalls).toEqual([{ sessionId: 'fall-session', required: 1, assigned: 0, missing: 1, reasons: { available: 0, counts: {} } }]);
       expect(generateSchedule({ ...emptySnapshot(), sessions: [autumn] }, '2026-11-01T06:15:00Z').shortfalls).toEqual([]);
     }
   });

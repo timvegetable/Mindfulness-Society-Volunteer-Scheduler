@@ -556,3 +556,49 @@ test('an administrator downloads the template, previews a session CSV and adds i
   await expect(errors.locator('tbody tr')).toHaveText([/^2Center "Unknown Center" does not match an active center\.$/, /^3End must be after start\.$/, /^3Staff must be 0, 1 or 2\.$/]);
   await expect(page.getByRole('button', { name: /^Add \d+ session/ })).toHaveCount(0);
 });
+
+test('schedule shortfalls say why volunteers were not placed, in the published schedule and the preview', async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.goto(`/__browser-check?reference=1&width=${viewport.width}&height=${viewport.height}`);
+  const panel = page.locator('.schedule-panel');
+  const reasons = panel.locator('.shortfall-reasons');
+  await expect(reasons).toHaveText([
+    'Short 2 of 2. 3 available: 1 blocked by travel buffer, 2 at weekly limit.',
+    'Short 2 of 2. Reasons were not recorded for this schedule.',
+  ]);
+  await expect(panel.locator('.has-shortfall').first()).toHaveText('2');
+  await checkLayout(page);
+  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(panel.locator('.shortfall-reasons').first()).toContainText('Short 2 of 2.');
+  await checkLayout(page);
+});
+
+test('published versions page in 50s and a restore is reviewed before it is confirmed', async ({ page }) => {
+  const errors: Array<string> = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
+  const viewport = page.viewportSize()!;
+  await page.goto(`/__browser-check?width=${viewport.width}&height=${viewport.height}`);
+  await expect(page.getByRole('heading', { name: 'Session schedule', exact: true })).toBeVisible();
+  const versions = page.locator('.schedule-versions');
+  await versions.getByText('Published versions', { exact: true }).click();
+  await expect(versions.locator('tbody tr')).toHaveCount(50);
+  await expect(versions.locator('tbody tr').first()).toContainText('55');
+  await versions.getByRole('button', { name: 'Show older versions', exact: true }).click();
+  await expect(versions.locator('tbody tr')).toHaveCount(55);
+  await expect(versions.getByRole('button', { name: 'Show older versions', exact: true })).toBeHidden();
+
+  await versions.getByRole('button', { name: 'Review restore' }).nth(3).click();
+  const review = versions.locator('.restore-review');
+  await expect(review).toContainText('Restore version 52?');
+  await expect(review).toContainText('1 assignment added, 1 assignment removed');
+  await expect(review).toContainText('Dropped, because it is no longer valid (1)');
+  await expect(review).toContainText('2 of 2 places unfilled');
+  const box = await review.boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await review.getByRole('button', { name: 'Restore version 52', exact: true }).click();
+  await expect(page.locator('.status')).toContainText('Version 52 has been restored as a new published version.');
+  expect(errors).toEqual([]);
+});

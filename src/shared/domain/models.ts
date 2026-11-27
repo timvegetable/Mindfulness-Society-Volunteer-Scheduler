@@ -32,7 +32,13 @@ export interface Assignment {
   createdAt?: string | null; cancelledAt?: string | null; cancellationReason?: string | null;
 }
 export interface Backup { id: string; sessionId: string; volunteerId: string; scheduleRevision: number; position: number; status: 'available' | 'promoted' | 'skipped' }
-export interface Shortfall { sessionId: string; required: number; assigned: number; missing: number }
+/** Why available volunteers were not placed in a short session, most specific first. */
+export const shortfallReasons = ['covering-elsewhere', 'overlap', 'travel-buffer', 'rank-3-pair', 'weekly-limit', 'unassigned'] as const;
+export type ShortfallReason = typeof shortfallReasons[number];
+/** Volunteers available for the whole session but not in it, and how many fall under each reason. Counts only, so a stored shortfall stays small. */
+export interface ShortfallReasons { available: number; counts: Partial<Record<ShortfallReason, number>> }
+/** `reasons` is absent on shortfalls saved before they were explained. */
+export interface Shortfall { sessionId: string; required: number; assigned: number; missing: number; reasons?: ShortfallReasons }
 export interface SchedulingRun {
   id: string; inputRevision: number; outputRevision: number; status: 'staged' | 'completed' | 'failed';
   startedAt?: string | null; completedAt?: string | null; assignmentIds: Array<string>; backupIds: Array<string>; shortfalls: Array<Shortfall>; diagnostic?: string | null;
@@ -92,6 +98,7 @@ export interface VolunteerChange {
 }
 /** Keyset position in the newest-first history: entries strictly older than this (occurredAt, then id). */
 export interface VolunteerChangeCursor { occurredAt: string; id: string }
+export interface ScheduleRevisionCursor { outputRevision: number; id: string }
 export interface Snapshot {
   centers: Array<Center>; volunteers: Array<Volunteer>; users: Array<User>; recurringAvailability: Array<RecurringInterval>;
   availabilityExceptions: Array<AvailabilityException>; candidateSchedules: Array<Candidate>; sessions: Array<Session>;

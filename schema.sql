@@ -262,6 +262,8 @@ CREATE INDEX idx_assignments_volunteer
 CREATE INDEX idx_backups_session
   ON backups (session_id);
 
+CREATE INDEX IF NOT EXISTS idx_scheduling_runs_output_revision ON scheduling_runs (output_revision DESC, id DESC);
+
 CREATE INDEX idx_candidate_schedules_center
   ON candidate_schedules (center_id);
 

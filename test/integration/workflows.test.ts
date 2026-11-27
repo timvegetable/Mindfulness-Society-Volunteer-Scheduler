@@ -21,6 +21,7 @@ const payloads: Record<Operation, unknown> = {
   'volunteer.assignment.cancel': { assignmentId: 'assignment-1' },
   'volunteer.calendar.read': {}, 'volunteer.calendar.enable': {}, 'volunteer.calendar.reset': {}, 'volunteer.calendar.disable': {},
   'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': { schedulingInputRevision: 0, publishedRevision: 1, assignments: [{ sessionId: 'session-1', volunteerIds: ['volunteer-1'] }] }, 'admin.schedule.emails.read': {},
+  'admin.schedule.revisions': {}, 'admin.schedule.restore.preview': { outputRevision: 1 }, 'admin.schedule.restore': { outputRevision: 1, schedulingInputRevision: 0, publishedRevision: 2 },
   'admin.import.whenIsGood.preview': {},
   'admin.import.whenIsGood.promote': {},
   'admin.import.sessions.preview': { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' },
@@ -54,6 +55,8 @@ describe('every role against every public operation on local D1', () => {
     const app = await application();
     await addPublishedFixture(app);
     if (operation === 'admin.import.whenIsGood.promote') {success(await app.request('admin.import.whenIsGood.preview', {}));}
+    // Revision 1 can be restored once a later revision is published.
+    if (operation === 'admin.schedule.restore' || operation === 'admin.schedule.restore.preview') {await app.db.prepare("INSERT INTO scheduling_runs (id,input_revision,output_revision,status) VALUES ('later-run',0,2,'completed')").run();}
     if (actor === 'volunteer' && (operation === 'volunteer.calendar.reset' || operation === 'volunteer.calendar.disable')) {success(await app.request('volunteer.calendar.enable', {}, 'volunteer'));}
     const result = await app.request(operation, payloads[operation], actor);
     expect(result.ok, JSON.stringify(result)).toBe(true);
@@ -394,7 +397,7 @@ describe('schedule publication and cancellation', () => {
     const app = await application(); await addPublishedFixture(app);
     await app.db.prepare("UPDATE volunteers SET interview_status='incomplete' WHERE id IN ('volunteer-2','volunteer-3')").run();
     const result = success(await app.request('volunteer.assignment.cancel', { assignmentId: 'assignment-1' }, 'volunteer'));
-    expect(result.promotedAssignment).toBeNull(); expect(result.shortfall).toEqual({ sessionId: 'session-1', required: 1, assigned: 0, missing: 1 });
+    expect(result.promotedAssignment).toBeNull(); expect(result.shortfall).toEqual({ sessionId: 'session-1', required: 1, assigned: 0, missing: 1, reasons: { available: 0, counts: {} } });
     expect(success(await app.request('admin.schedule.read')).shortfalls).toEqual([result.shortfall]);
   });
   it('keeps mutations committed when email fails and does not repeat notification on replay', async () => {

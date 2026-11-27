@@ -1,8 +1,8 @@
 import { compareSchedule } from '../shared/domain/schedule-diff';
 import { ApiClient, ApiError } from './api';
-import type { Candidate, Session, Volunteer, VolunteerChangeKind } from '../shared/domain/models';
+import type { Candidate, Session, Shortfall, Volunteer, VolunteerChangeKind } from '../shared/domain/models';
 import { formatSessionTitle } from '../shared/domain/session-label';
-import { groupWeeklyScheduleRows, ruleDescriptions } from '../shared/domain/schedule-presentation';
+import { groupWeeklyScheduleRows, ruleDescriptions, shortfallText } from '../shared/domain/schedule-presentation';
 import { proposalSearch, publicationRequest } from '../shared/domain/schedule-proposal';
 import type { Proposal } from '../shared/domain/schedule-proposal';
 import type { GroupedScheduleRow, ScheduleOccurrence } from '../shared/domain/schedule-presentation';
@@ -522,8 +522,10 @@ function scheduleSession(group: GroupedScheduleRow, centers: ResultOf<'admin.sch
   } else {append(cell, el('span', `${session.date} · ${timeRange(session.start, session.end)}`, 'session-time'));}
   return cell;
 }
-function scheduleShortfall(count: number) {
-  return el('span', String(count), count > 0 ? 'shortfall has-shortfall' : 'shortfall');
+function scheduleShortfall(count: number, shortfall?: Shortfall) {
+  const badge = el('span', String(count), count > 0 ? 'shortfall has-shortfall' : 'shortfall');
+  if (count === 0) {return badge;}
+  return append(el('div', '', 'shortfall-cell'), badge, ...(shortfall ? [el('span', shortfallText(shortfall), 'session-time shortfall-reasons')] : []));
 }
 
 type ScheduleAssignmentDisplay = { sessionId: string; volunteerId: string; status?: 'assigned' | 'cancelled' };
@@ -533,12 +535,17 @@ function scheduleOccurrences(
   sessions: ReadonlyArray<Session>,
   assignments: ReadonlyArray<ScheduleAssignmentDisplay>,
   backups: ReadonlyArray<ScheduleBackupDisplay>,
+  shortfalls: ReadonlyArray<Shortfall>,
 ): Array<ScheduleOccurrence> {
   return sessions.map(session => {
     const assignedVolunteerIds = assignments.flatMap(item => item.sessionId === session.id && (item.status === undefined || item.status === 'assigned') ? [item.volunteerId] : []);
     const orderedBackupVolunteerIds = backups.filter(item => item.sessionId === session.id && (item.status === undefined || item.status === 'available'))
       .sort((left, right) => left.position - right.position).map(item => item.volunteerId);
-    return { session, assignedVolunteerIds, orderedBackupVolunteerIds, unfilledCount: unfilledPlaces(session, assignedVolunteerIds.length) };
+    const unfilledCount = unfilledPlaces(session, assignedVolunteerIds.length);
+    const occurrence: ScheduleOccurrence = { session, assignedVolunteerIds, orderedBackupVolunteerIds, unfilledCount };
+    const shortfall = unfilledCount > 0 ? shortfalls.find(item => item.sessionId === session.id) : undefined;
+    if (shortfall) {occurrence.shortfall = shortfall;}
+    return occurrence;
   });
 }
 
@@ -605,7 +612,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     catch (error) { showRejection(error); throw error; }
     await refreshView('schedule', 'The reviewed schedule has been published.', '.schedule-toolbar button');
   }); publish.disabled = true; publish.hidden = true;
-  const publishedOccurrences = scheduleOccurrences(data.sessions, data.assignments, data.backups);
+  const publishedOccurrences = scheduleOccurrences(data.sessions, data.assignments, data.backups, data.shortfalls);
   let previewOccurrences: Array<ScheduleOccurrence> | undefined;
   let comparison: ReturnType<typeof compareSchedule> | undefined;
   type ScheduleMode = 'Published' | 'Preview' | 'Changes';
@@ -631,7 +638,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     previewRevision = preview.dataRevision;
     const previewSessions = sessionsStartingAfter(preview.sessions, Date.parse(preview.now)).filter(session => session.status !== 'cancelled');
     const previewSessionIds = new Set(previewSessions.map(session => session.id));
-    previewOccurrences = scheduleOccurrences(previewSessions, proposal.assignments, proposal.backups);
+    previewOccurrences = scheduleOccurrences(previewSessions, proposal.assignments, proposal.backups, proposal.shortfalls);
     const comparablePublished = publishedOccurrences.filter(row => previewSessionIds.has(row.session.id));
     comparison = compareSchedule(comparablePublished, previewOccurrences);
     mode = comparison.changedDates ? 'Changes' : 'Preview';
@@ -643,7 +650,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
   function occurrenceTable(rows: ReadonlyArray<ScheduleOccurrence>, published: boolean) {
     return table(published ? ['Session', 'Status', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'] : ['Session', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'], groupWeeklyScheduleRows(rows).map(group => {
       const occurrence = group.occurrences[0]!;
-      return [scheduleSession(group, data.centers), ...(published ? [statusPill(occurrence.session.status)] : []), names(occurrence.assignedVolunteerIds, data.volunteers), names(occurrence.orderedBackupVolunteerIds, data.volunteers), scheduleShortfall(occurrence.unfilledCount)];
+      return [scheduleSession(group, data.centers), ...(published ? [statusPill(occurrence.session.status)] : []), names(occurrence.assignedVolunteerIds, data.volunteers), names(occurrence.orderedBackupVolunteerIds, data.volunteers), scheduleShortfall(occurrence.unfilledCount, occurrence.shortfall)];
     }));
   }
   function staffing(row: ScheduleOccurrence, previous?: ScheduleOccurrence) {
@@ -680,7 +687,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
           const label = change.labels.find(value => !['Newly unfilled', 'Newly filled'].includes(value)) ?? change.labels[0]!;
           labels.append(el('span', label, 'session-status'));
           const unfilled = el('div', '', 'schedule-unfilled-change');
-          append(unfilled, el('span', `each date: ${change.published.unfilledCount} →`, 'session-time'), scheduleShortfall(change.preview.unfilledCount));
+          append(unfilled, el('span', `each date: ${change.published.unfilledCount} →`, 'session-time'), scheduleShortfall(change.preview.unfilledCount, change.preview.shortfall));
           return [scheduleSession(group, data.centers, true, index === 0), labels, staffing(change.published, change.preview), staffing(change.preview), unfilled];
         }));
         changesTable.classList.add('schedule-diff'); frame.append(changesTable);
@@ -693,6 +700,65 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     }
   }
   renderMode();
+  scheduleVersions(data);
+}
+
+const restoreDropReason = (reason: 'started' | keyof typeof ruleDescriptions) => reason === 'started' ? 'cannot be restored because the session has already started' : ruleDescriptions[reason];
+/** Past published versions, paged newest first; reviewing one shows what restoring it would change before anything is saved. */
+function scheduleVersions(data: ResultOf<'admin.schedule.read'>) {
+  const panel = el('details', '', 'card schedule-versions'); panel.append(el('summary', 'Published versions'));
+  const list = el('div'); const review = el('div', '', 'restore-review'); review.setAttribute('aria-live', 'polite');
+  const shown: Array<ResultOf<'admin.schedule.revisions'>['revisions'][number]> = []; let older: ResultOf<'admin.schedule.revisions'>['older'] = null; let loaded = false;
+  const more = button('Show older versions', async () => {
+    const page = await api.call('admin.schedule.revisions', { before: older! });
+    shown.push(...page.revisions); older = page.older; renderVersions();
+  }, 'quiet'); more.hidden = true;
+  async function reviewRestore(outputRevision: number) {
+    const preview = await api.call('admin.schedule.restore.preview', { outputRevision });
+    const volunteerName = (id: string) => preview.volunteers.find(volunteer => volunteer.id === id)?.name ?? 'A volunteer';
+    const sessionLabel = (id: string) => { const session = preview.sessions.find(item => item.id === id); return session ? sessionText(session, preview.centers) : 'a session that no longer exists'; };
+    const section = (title: string, items: Array<string>) => {
+      const group = el('details', '', 'restore-group'); group.open = true; group.append(el('summary', `${title} (${items.length})`), append(el('ul'), ...items.map(item => el('li', item))));
+      return items.length ? [group] : [];
+    };
+    const line = (row: { sessionId: string; volunteerId: string }) => `${volunteerName(row.volunteerId)} · ${sessionLabel(row.sessionId)}`;
+    const nothingChanges = !preview.added.length && !preview.removed.length;
+    const restore = button(`Restore version ${outputRevision}`, async () => {
+      if (!confirmAction(`Restore version ${outputRevision}? This publishes it as a new version, and volunteers whose upcoming assignments change are emailed. Earlier versions are kept.`)) {return;}
+      await api.call('admin.schedule.restore', { outputRevision, schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision }, preview.dataRevision);
+      await refreshView('schedule', `Version ${outputRevision} has been restored as a new published version.`, '.schedule-toolbar button');
+    });
+    review.replaceChildren(el('h3', `Restore version ${outputRevision}?`),
+      el('p', nothingChanges ? 'Restoring would not change any upcoming assignment.' : `Compared with the published schedule: ${plural(preview.added.length, 'assignment')} added, ${plural(preview.removed.length, 'assignment')} removed.`, 'muted'),
+      ...section('Added', preview.added.map(line)), ...section('Removed', preview.removed.map(line)),
+      ...section('Dropped, because it is no longer valid', preview.dropped.map(row => `${volunteerName(row.volunteerId)} ${row.reasons.map(restoreDropReason).join('; ')} (${sessionLabel(row.sessionId)}).`)),
+      ...section('Kept as published, because the scheduling rules keep them', preview.kept.map(line)),
+      ...section('Sessions that would have fewer volunteers than now', preview.shortfalls.map(row => `${sessionLabel(row.sessionId)}: ${row.missing} of ${row.required} places unfilled`)),
+      append(el('div', '', 'actions'), restore, button('Cancel', () => { review.replaceChildren(); }, 'quiet')));
+    review.querySelector('h3')!.setAttribute('tabindex', '-1'); review.querySelector<HTMLElement>('h3')!.focus();
+  }
+  function renderVersions() {
+    list.replaceChildren();
+    if (!shown.length) {empty(list, 'No published versions yet.');}
+    else {
+      const published = data.run?.outputRevision;
+      list.append(table(['Version', 'Published', 'By', 'Action'], shown.map(row => [
+        row.outputRevision === published ? `${row.outputRevision} (published now)` : String(row.outputRevision), row.publishedAt ? syncTime(row.publishedAt) : 'Unknown',
+        row.publishedBy ?? 'Unknown', row.outputRevision === published ? '—' : button('Review restore', () => reviewRestore(row.outputRevision), 'quiet'),
+      ])));
+    }
+    more.hidden = !older;
+  }
+  panel.addEventListener('toggle', () => {
+    if (!panel.open || loaded) {return;}
+    loaded = true;
+    void execute(async () => {
+      const page = await api.call('admin.schedule.revisions', {});
+      shown.push(...page.revisions); older = page.older; renderVersions();
+    }).finally(() => { loaded = shown.length > 0; });
+  });
+  append(panel, el('p', 'Restoring publishes an earlier version\'s staffing as a new version. Assignments that are no longer valid are dropped, and nothing is erased.', 'muted'), list, more, review);
+  content.append(panel);
 }
 
 function candidatesView(data: ResultOf<'center.candidate.read'>) {

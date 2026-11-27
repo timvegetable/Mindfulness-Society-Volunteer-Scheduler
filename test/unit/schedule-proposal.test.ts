@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flattenAssignments, groupAssignments, proposeSchedule, reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
+import { flattenAssignments, groupAssignments, proposeSchedule, restoreProposal, reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
 import type { RuleSettings } from '../../src/shared/domain/schedule-rules';
 import { generateSchedule } from '../../src/shared/domain/scheduler';
 import { emptySnapshot } from '../../src/shared/domain/models';
@@ -85,7 +85,7 @@ describe('reviewing a proposal for publication', () => {
     expect(result.derived).toEqual({
       backups: [{ sessionId: 'first', volunteerId: 'a', position: 1 }, { sessionId: 'first', volunteerId: 'c', position: 2 },
         { sessionId: 'second', volunteerId: 'b', position: 1 }, { sessionId: 'second', volunteerId: 'c', position: 2 }],
-      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1 }] });
+      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1, reasons: { available: 2, counts: { unassigned: 2 } } }] });
   });
   it('quietly drops assignments for sessions that started since the preview', () => {
     const input = busy();
@@ -107,5 +107,59 @@ describe('reviewing a proposal for publication', () => {
     const result = review(input, [pair('wed', 'b'), pair('cancelled', 'b')]);
     expect(result.dropped).toEqual([]);
     expect(result.violations.map(violation => [violation.rule, violation.sessionId])).toContainEqual(['not-schedulable', 'cancelled']);
+  });
+});
+
+// Week of 2027-01-11 is more than 14 days after the run's 2027-01-06 instant, so nothing published there is kept; Wednesday's session is.
+const later = () => snapshot([volunteer('a'), volunteer('b'), volunteer('c', 3)], [session('mon', '2027-01-04'), session('first', '2027-01-25'), session('second', '2027-01-26', '10:00', '11:00', { requiredStaffCount: 2 }), session('soon', '2027-01-08')]);
+const restore = (input: Snapshot, revision: Array<ProposedAssignment>) => restoreProposal(input, midweek, revision);
+
+describe('planning the restore of an earlier revision', () => {
+  it('publishes a still-valid revision as it was, in session order', () => {
+    const plan = restore(later(), [pair('second', 'b'), pair('first', 'a'), pair('second', 'a')]);
+    expect(plan).toEqual({ assignments: [pair('first', 'a'), pair('second', 'a'), pair('second', 'b')], dropped: [], kept: [],
+      added: [pair('first', 'a'), pair('second', 'a'), pair('second', 'b')], removed: [] });
+  });
+  it('drops assignments for sessions that have started, naming that reason', () => {
+    const plan = restore(later(), [pair('mon', 'a'), pair('first', 'a')]);
+    expect(plan.assignments).toEqual([pair('first', 'a')]);
+    expect(plan.dropped).toEqual([{ sessionId: 'mon', volunteerId: 'a', reasons: ['started'] }]);
+  });
+  it('drops an assignment whose volunteer is no longer eligible or available, and keeps the rest', () => {
+    const input = later();
+    input.volunteers[2]!.interviewStatus = 'incomplete';
+    input.availabilityExceptions = [away('away', 'b', '2027-01-26')];
+    const plan = restore(input, [pair('first', 'c'), pair('second', 'b'), pair('second', 'a')]);
+    expect(plan.assignments).toEqual([pair('second', 'a')]);
+    expect(plan.dropped).toEqual([
+      { sessionId: 'first', volunteerId: 'c', reasons: ['ineligible'] }, { sessionId: 'second', volunteerId: 'b', reasons: ['unavailable'] }]);
+  });
+  it('reports how the restored schedule differs from the published one', () => {
+    const input = publish(later(), [pair('first', 'b'), pair('second', 'a')]);
+    const plan = restore(input, [pair('first', 'a'), pair('second', 'a')]);
+    expect([plan.added, plan.removed]).toEqual([[pair('first', 'a')], [pair('first', 'b')]]);
+  });
+  it('drops the later of two assignments that now clash, and one past the weekly ceiling', () => {
+    const input = snapshot([volunteer('a')], [session('x', '2027-01-25'), session('y', '2027-01-25', '10:30', '11:30'),
+      session('d1', '2027-01-26'), session('d2', '2027-01-27'), session('d3', '2027-01-28')]);
+    const plan = restore(input, [pair('x', 'a'), pair('y', 'a'), pair('d1', 'a'), pair('d2', 'a'), pair('d3', 'a')]);
+    expect(plan.assignments).toEqual([pair('x', 'a'), pair('d1', 'a'), pair('d2', 'a')]);
+    expect(plan.dropped.map(row => [row.sessionId, row.reasons])).toEqual([['y', ['overlap']], ['d3', ['weekly-ceiling']]]);
+  });
+  it('keeps published assignments the rules require, dropping a restored one they now rule out', () => {
+    const input = publish(later(), [pair('soon', 'b')]);
+    const plan = restore(input, [pair('soon', 'a'), pair('first', 'a')]);
+    expect(plan.assignments).toEqual([pair('soon', 'b'), pair('first', 'a')]);
+    expect(plan.kept).toEqual([pair('soon', 'b')]);
+    expect([plan.added, plan.removed]).toEqual([[pair('first', 'a')], []]);
+    expect(plan.dropped).toEqual([{ sessionId: 'soon', volunteerId: 'a', reasons: ['over-staffed'] }]);
+  });
+  it('always plans something the one publication check accepts, deriving backups and shortfalls from it', () => {
+    const input = publish(later(), [pair('soon', 'b')]);
+    const plan = restore(input, [pair('soon', 'a'), pair('first', 'a'), pair('first', 'c'), pair('mon', 'a')]);
+    const reviewed = reviewProposal(input, midweek, plan.assignments);
+    expect(reviewed.violations).toEqual([]);
+    expect(reviewed.accepted).toEqual(plan.assignments);
+    expect(reviewed.derived!.shortfalls).toEqual([{ sessionId: 'second', required: 2, assigned: 0, missing: 2, reasons: { available: 3, counts: { unassigned: 3 } } }]);
   });
 });

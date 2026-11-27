@@ -3,7 +3,7 @@ import { roles } from '../domain/roles';
 import { isISODate } from '../domain/dates';
 import { operations } from './operations';
 import type { Operation } from './operations';
-import { applicationTimeZone, volunteerChangeFields, volunteerChangeKinds } from '../domain/models';
+import { applicationTimeZone, shortfallReasons, volunteerChangeFields, volunteerChangeKinds } from '../domain/models';
 import { ruleNames } from '../domain/schedule-rules';
 export type { Operation } from './operations';
 
@@ -44,7 +44,9 @@ export const CandidateSchema = object({ id: text, centerId: text, weekday: workd
 export const SessionSchema = object({ id: text, kind: Schema.Literals(['center', 'univ100']), centerId: Schema.NullOr(text), title: text, date, ...interval, timeZone: zone, requiredStaffCount: count, status: Schema.Literals(['locked', 'proposed', 'confirmed', 'cancelled']), sourceCandidateId: maybeText, ...timestamps }).check(validInterval);
 export const AssignmentSchema = object({ id: text, sessionId: text, volunteerId: text, scheduleRevision: revision, status: Schema.Literals(['assigned', 'cancelled']), createdAt: maybeText, cancelledAt: maybeText, cancellationReason: maybeText });
 export const BackupSchema = object({ id: text, sessionId: text, volunteerId: text, scheduleRevision: revision, position: integer.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })), status: Schema.Literals(['available', 'promoted', 'skipped']) });
-export const ShortfallSchema = object({ sessionId: text, required: count, assigned: count, missing: count });
+/** Counts per reason only (at most one entry for each reason), so a stored shortfall stays small. */
+export const ShortfallReasonsSchema = object({ available: revision, counts: object(Object.fromEntries(shortfallReasons.map(reason => [reason, Schema.optionalKey(revision)])) as Record<typeof shortfallReasons[number], Schema.optionalKey<typeof revision>>) });
+export const ShortfallSchema = object({ sessionId: text, required: count, assigned: count, missing: count, reasons: Schema.optionalKey(ShortfallReasonsSchema) });
 export const SchedulingRunSchema = object({ id: text, inputRevision: revision, outputRevision: revision, status: Schema.Literals(['staged', 'completed', 'failed']), startedAt: maybeText, completedAt: maybeText, assignmentIds: Schema.Array(text), backupIds: Schema.Array(text), shortfalls: Schema.Array(ShortfallSchema), diagnostic: maybeText, publishedBy: maybeText });
 export const ImportParticipantSchema = object({ id: text, name: Schema.String, email: Schema.NullOr(Schema.String), intervals: Schema.Array(WeeklyIntervalSchema), identityStable: Schema.optionalKey(Schema.Boolean) });
 export const StagedParticipantSchema = object({ ...ImportParticipantSchema.fields, volunteerId: Schema.NullOr(text), pendingReason: Schema.optionalKey(Schema.Literals(['new', 'ambiguous', 'missing-identity', 'unstable-identity'])) });
@@ -68,6 +70,7 @@ export const GridCellSchema = object({ weekday: workday, ...interval, volunteers
 export const SessionCsvRowSchema = object({ row: integer.check(Schema.isBetween({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER })), kind: SessionSchema.fields.kind, centerId: Schema.NullOr(text), title: text, date, ...interval, timeZone: zone, requiredStaffCount: count }).check(validInterval);
 export const SessionCsvErrorSchema = object({ row: Schema.NullOr(revision), message: text });
 
+export const ScheduleRevisionCursorSchema = object({ outputRevision: revision, id: text });
 const reviewedAssignments = object({ sessionId: text, volunteerIds: Schema.Array(text) });
 /** What an administrator reviewed: the revisions the preview was computed from and the assignments it proposed. */
 const reviewedSchedule = object({ schedulingInputRevision: revision, publishedRevision: revision, assignments: Schema.Array(reviewedAssignments) });
@@ -87,6 +90,9 @@ export const payloadSchemas = {
   'volunteer.calendar.reset': empty, 'volunteer.calendar.disable': empty,
   // An empty payload is the previous client version's publish, which the handler answers with a refresh message.
   'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': Schema.Union([reviewedSchedule, empty]), 'admin.schedule.emails.read': empty,
+  'admin.schedule.revisions': object({ before: Schema.optionalKey(ScheduleRevisionCursorSchema) }),
+  'admin.schedule.restore.preview': object({ outputRevision: revision }),
+  'admin.schedule.restore': object({ outputRevision: revision, schedulingInputRevision: revision, publishedRevision: revision }),
   'admin.import.whenIsGood.preview': empty,
   'admin.import.whenIsGood.promote': empty,
   'admin.import.sessions.preview': object({ csv: Schema.String }),
@@ -106,6 +112,7 @@ const revisions = { dataRevision: revision, schedulingInputRevision: revision };
 const ChangeEmailDeliverySchema = object({ scheduleRevision: revision, sent: revision, pending: revision,
   failed: Schema.Array(object({ volunteerId: text, volunteerName: Schema.String, recipient: Schema.String, attempts: revision, lastAttemptAt: Schema.NullOr(Schema.String) })) });
 const scheduleResult = object({ ...revisions, run: Schema.NullOr(SchedulingRunSchema), assignments: Schema.Array(AssignmentSchema), backups: Schema.Array(BackupSchema), shortfalls: Schema.Array(ShortfallSchema), sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema), centers: Schema.Array(SessionCenterSchema), stale: Schema.Boolean });
+const assignmentPair = object({ sessionId: text, volunteerId: text });
 const syncResult = object({ ...revisions, ...jobResult, status: SyncStatusSchema, pending: Schema.Array(PendingParticipantSchema),
   imports: Schema.Array(ImportHistorySummarySchema), volunteers: Schema.Array(RosterOptionSchema) });
 export const resultSchemas = {
@@ -119,9 +126,15 @@ export const resultSchemas = {
   'volunteer.calendar.enable': object({ ...revisions, enabled: Schema.Boolean }),
   'volunteer.calendar.reset': object({ ...revisions, enabled: Schema.Boolean }),
   'volunteer.calendar.disable': object({ ...revisions, enabled: Schema.Boolean }),
-  'admin.schedule.read': scheduleResult, 'admin.schedule.rerun': scheduleResult,
+  'admin.schedule.read': scheduleResult, 'admin.schedule.rerun': scheduleResult, 'admin.schedule.restore': scheduleResult,
+  'admin.schedule.revisions': object({ ...revisions, older: Schema.NullOr(ScheduleRevisionCursorSchema),
+    revisions: Schema.Array(object({ outputRevision: revision, publishedAt: Schema.NullOr(Schema.String), publishedBy: Schema.NullOr(Schema.String) })) }),
+  'admin.schedule.restore.preview': object({ ...revisions, outputRevision: revision, publishedRevision: revision,
+    added: Schema.Array(assignmentPair), removed: Schema.Array(assignmentPair), kept: Schema.Array(assignmentPair),
+    dropped: Schema.Array(object({ sessionId: text, volunteerId: text, reasons: Schema.Array(Schema.Literals(['started', ...ruleNames])) })),
+    shortfalls: Schema.Array(ShortfallSchema), sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema), centers: Schema.Array(SessionCenterSchema) }),
   'admin.schedule.preview': object({ ...revisions, now: text, cutoverDate: date, publishedRevision: revision, sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema),
-    recurringAvailability: Schema.Array(RecurringIntervalSchema), availabilityExceptions: Schema.Array(AvailabilityExceptionSchema), published: Schema.Array(object({ sessionId: text, volunteerId: text })) }),
+    recurringAvailability: Schema.Array(RecurringIntervalSchema), availabilityExceptions: Schema.Array(AvailabilityExceptionSchema), published: Schema.Array(assignmentPair) }),
   'admin.schedule.emails.read': object({ ...revisions, delivery: Schema.NullOr(ChangeEmailDeliverySchema) }),
   'admin.import.whenIsGood.preview': object({ ...revisions, import: ImportRunSchema }),
   'admin.import.whenIsGood.promote': object({ ...revisions, import: ImportRunSchema }),

@@ -68,6 +68,7 @@ export function readSynchronizationCheck(db: D1Database, key: IdempotencyKey, no
 
 // Projections always include current accounts and revisions. Writes retain the full
 // snapshot except synchronization, whose commit only touches its loaded tables.
+const publicationTableKeys: ReadonlyArray<typeof tables[number]['key']> = ['users', 'centers', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'backups', 'recurringAvailability', 'availabilityExceptions'];
 const operationTableKeys: Partial<Record<Operation, ReadonlyArray<typeof tables[number]['key']>>> = {
   'session.me': ['users', 'centers'],
   'admin.sync.read': ['users', 'volunteers', 'imports', 'synchronizations'],
@@ -76,7 +77,11 @@ const operationTableKeys: Partial<Record<Operation, ReadonlyArray<typeof tables[
   'admin.import.sessions.preview': ['users', 'centers', 'sessions'],
   'admin.schedule.read': ['users', 'centers', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'backups'],
   // Publication reads what its check and the prepared schedule need; the commit leaves unloaded tables alone.
-  'admin.schedule.rerun': ['users', 'centers', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'backups', 'recurringAvailability', 'availabilityExceptions'],
+  // A restore is a publication of an earlier revision's assignments, so it reads the same tables.
+  'admin.schedule.rerun': publicationTableKeys,
+  'admin.schedule.restore': publicationTableKeys,
+  'admin.schedule.restore.preview': publicationTableKeys,
+  'admin.schedule.revisions': ['users'],
   'volunteer.dashboard': ['users', 'centers', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'recurringAvailability', 'availabilityExceptions', 'synchronizations', 'calendarSubscriptions'],
   'volunteer.calendar.read': ['users', 'volunteers', 'calendarSubscriptions'],
   'volunteer.calendar.enable': ['users', 'volunteers', 'calendarSubscriptions'],

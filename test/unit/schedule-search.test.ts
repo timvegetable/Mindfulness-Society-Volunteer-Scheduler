@@ -164,12 +164,15 @@ describe('optimizing search over random snapshots', () => {
       expect(search.work, `seed ${seed}`).toBe(0);
     }
   });
-  it('passes every hard rule and scores no worse than the seed on the full objective', () => {
+  it('passes every hard rule, derives what publishing would, and scores no worse than the seed on the full objective', () => {
     let improved = 0, stopped = 0;
     for (const seed of seeds) {for (const budget of budgets) {
       const { input, at } = randomCase(seed);
       const proposal = propose(input, budget, at);
-      expect(reviewProposal(input, at, proposal.assignments).violations, `seed ${seed}`).toEqual([]);
+      const review = reviewProposal(input, at, proposal.assignments);
+      expect(review.violations, `seed ${seed}`).toEqual([]);
+      // The preview shows the backups and shortfalls (with their reasons) that publishing would derive.
+      expect({ backups: proposal.backups, shortfalls: proposal.shortfalls }, `seed ${seed}`).toEqual(review.derived);
       const model = scheduleModel(input, at);
       const comparison = compareScores(scoreSchedule(model, proposal.assignments), scoreSchedule(model, propose(input, 0, at).assignments));
       expect(comparison, `seed ${seed}`).toBeLessThanOrEqual(0);

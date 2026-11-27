@@ -71,6 +71,12 @@ For an existing local database, record which administrator published each schedu
 npx wrangler d1 execute DB --local --file=migrations/0008_schedule_publisher.sql
 ```
 
+For an existing local database, add the index that pages the published schedule versions (safe to rerun):
+
+```sh
+npx wrangler d1 execute DB --local --file=migrations/0009_schedule_revision_paging.sql
+```
+
 Wrangler emulates the configured Queues locally; development does not require creating remote queues. Do not rerun the destructive initializer or seed an existing private roster just to add the pipeline.
 
 
@@ -184,7 +190,7 @@ GitHub Actions runs these checks on pushes and pull requests, with a manual run 
 - `src/shared/` contains Effect Schemas and pure intervals, availability, scheduling, coverage, and insights.
 - `src/worker/` contains typed Effect workflows, capability services, D1 repositories, and the HTTP boundary.
 - `src/client/` contains the SPA and response validation. Google credentials remain in memory only.
-- `schema.sql` is the destructive local initializer; `migrations/0001_idempotency.sql` through `migrations/0008_schedule_publisher.sql` are additive migrations.
+- `schema.sql` is the destructive local initializer; `migrations/0001_idempotency.sql` through `migrations/0009_schedule_revision_paging.sql` are additive migrations.
 
 Every mutation requires a reviewed `expectedRevision` and an `idempotencyKey`. Replays are scoped by actor and operation and compare a canonical serialization of validated, normalized payloads. Identical retries return the stored response bytes even after other writes advance the revision; changed input with the same key is rejected.
 
@@ -231,6 +237,8 @@ npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.ma
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0007_schedule_change_emails.sql
 # PRODUCTION WRITE: explicit approval required before releasing reviewed-schedule publishing. Run once, before the Worker that writes `published_by`.
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0008_schedule_publisher.sql
+# PRODUCTION WRITE: explicit approval required before releasing the restore of earlier schedule versions. An index only; safe to rerun, and the Worker also runs without it.
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0009_schedule_revision_paging.sql
 # PRODUCTION SECRET WRITE: explicit approval required; enter the key interactively.
 npx wrangler secret put EMAIL_API_KEY --config wrangler.main.production.local.json
 # PRODUCTION SECRET WRITE: generate and securely store a separate 32-byte base64url key before entering it.

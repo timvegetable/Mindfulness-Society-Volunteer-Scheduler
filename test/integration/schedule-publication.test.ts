@@ -56,7 +56,7 @@ describe('publishing the schedule the administrator reviewed', () => {
     expect(backups.map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position }))).toEqual([
       { sessionId: 'session-1', volunteerId: 'volunteer-1', position: 1 }, { sessionId: 'session-2', volunteerId: 'volunteer-2', position: 1 }]);
     expect(run).toMatchObject({ outputRevision: 1, publishedBy: 'user-admin', completedAt: '2026-10-04T12:00:00.000Z', status: 'completed',
-      shortfalls: [{ sessionId: 'session-2', required: 2, assigned: 1, missing: 1 }] });
+      shortfalls: [{ sessionId: 'session-2', required: 2, assigned: 1, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } }] });
     expect(published.run).toMatchObject({ outputRevision: 1, publishedBy: 'user-admin' });
     expect(published.assignments.map(row => row.id)).toEqual(run.assignmentIds);
     expect(published.stale).toBe(false);
@@ -220,6 +220,32 @@ describe('backups and promotion with the weekly limit', () => {
     await app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('away','volunteer-3','2026-10-05','unavailable','10:00','11:00','America/New_York')").run();
     const result = await cancelMonday(app);
     expect(result.promotedAssignment).toBeNull();
-    expect(result.shortfall).toEqual({ sessionId: 'session-1', required: 1, assigned: 0, missing: 1 });
+    expect(result.shortfall).toEqual({ sessionId: 'session-1', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { 'weekly-limit': 1 } } });
+    expect(success(await app.request('admin.schedule.read')).shortfalls).toEqual([result.shortfall]);
+  });
+});
+
+describe('shortfall reasons after a cancellation', () => {
+  it('explains the new shortfall and refreshes the reasons of the other short sessions', async () => {
+    const app = await application();
+    await insertSessions(app, ['session-x', 'center-2', '2026-10-05', '10:00', '11:00']);
+    success(await publishProposal(app, { assignments: [pair('session-1', 'volunteer-1')] }));
+    const before = success(await app.request('admin.schedule.read')).shortfalls;
+    expect(before).toEqual([{ sessionId: 'session-x', required: 1, assigned: 0, missing: 1, reasons: { available: 2, counts: { 'covering-elsewhere': 1, unassigned: 1 } } }]);
+    const result = success(await app.request('volunteer.assignment.cancel', { assignmentId: (await publishedRows(app)).assignments[0]!.id }, 'volunteer'));
+    expect(result.promotedAssignment?.volunteerId).toBe('volunteer-2');
+    expect(result.shortfall).toBeNull();
+    expect(success(await app.request('admin.schedule.read')).shortfalls).toEqual([
+      { sessionId: 'session-x', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { 'covering-elsewhere': 1 } } }]);
+  });
+  it('keeps legacy shortfalls without reasons readable, and explains them once a cancellation recomputes them', async () => {
+    const app = await application();
+    await insertSessions(app, ['session-x', 'center-2', '2026-10-05', '10:00', '11:00']);
+    success(await publishProposal(app, { assignments: [pair('session-1', 'volunteer-1')] }));
+    await app.db.prepare("UPDATE scheduling_runs SET shortfalls='[{\"sessionId\":\"session-x\",\"required\":1,\"assigned\":0,\"missing\":1}]' WHERE output_revision=1").run();
+    expect(success(await app.request('admin.schedule.read')).shortfalls).toEqual([{ sessionId: 'session-x', required: 1, assigned: 0, missing: 1 }]);
+    success(await app.request('volunteer.assignment.cancel', { assignmentId: (await publishedRows(app)).assignments[0]!.id }, 'volunteer'));
+    expect(success(await app.request('admin.schedule.read')).shortfalls).toEqual([
+      { sessionId: 'session-x', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { 'covering-elsewhere': 1 } } }]);
   });
 });

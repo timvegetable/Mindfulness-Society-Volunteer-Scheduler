@@ -2,8 +2,8 @@ import { Temporal } from '@js-temporal/polyfill';
 import { eligibleVolunteer } from './availability';
 import { applicationTimeZone, emptySnapshot } from './models';
 import type { AvailabilityException, ProposedAssignment, RecurringInterval, ScheduleOutput, Session, Snapshot, Volunteer } from './models';
-import { checkSchedule, scheduleModel } from './schedule-rules';
-import type { RuleSettings, Violation } from './schedule-rules';
+import { admitAssignments, checkSchedule, scheduleModel } from './schedule-rules';
+import type { RuleName, RuleSettings, Violation } from './schedule-rules';
 import { currentAssignments, currentRun, deriveSchedule, generateSchedule } from './scheduler';
 import { optimizeSchedule, searchBudget } from './schedule-search';
 import type { SearchReport } from './schedule-search';
@@ -102,6 +102,41 @@ export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, propo
   const dropped = proposed.filter(assignment => model.hasStarted(assignment.sessionId));
   const violations = checkSchedule(model, accepted);
   return { accepted, dropped, violations, derived: violations.length ? null : deriveSchedule(snapshot, model, accepted) };
+}
+
+/** An assignment of an earlier revision that a restore leaves out, with why: its session has started, or the rules it now breaks. */
+export interface RestoreDrop extends ProposedAssignment { reasons: Array<'started' | RuleName> }
+/** What restoring an earlier revision publishes, and what it leaves out or keeps instead. */
+export interface RestorePlan {
+  /** The assignments to publish through `reviewProposal`: the restored ones that are still valid, plus the published ones that must be kept. */
+  assignments: Array<ProposedAssignment>;
+  dropped: Array<RestoreDrop>;
+  /** Published assignments the rules keep although the restored revision does not have them. */
+  kept: Array<ProposedAssignment>;
+  /** How `assignments` differ from the published schedule on upcoming sessions. */
+  added: Array<ProposedAssignment>;
+  removed: Array<ProposedAssignment>;
+}
+
+const key = ({ sessionId, volunteerId }: ProposedAssignment) => `${sessionId}\0${volunteerId}`;
+/**
+ * Turns the assignments of an earlier revision into a proposal that passes `reviewProposal`: sessions that have
+ * started and anything no longer valid are dropped rather than rejecting the restore, and what is dropped is
+ * left unstaffed, which `reviewProposal` then reports as a shortfall.
+ */
+export function restoreProposal(snapshot: Snapshot, settings: RuleSettings, revision: ReadonlyArray<ProposedAssignment>): RestorePlan {
+  const model = scheduleModel(snapshot, settings);
+  const started = revision.filter(assignment => model.hasStarted(assignment.sessionId));
+  const { admitted, rejected } = admitAssignments(model, revision.filter(assignment => !model.hasStarted(assignment.sessionId)));
+  const restored = new Set(revision.map(key)), proposed = new Set(admitted.map(key)), published = new Set(model.published.map(key));
+  return {
+    assignments: admitted,
+    dropped: [...started.map(assignment => ({ ...assignment, reasons: ['started' as const] })),
+      ...rejected.map(({ assignment, violations }) => ({ ...assignment, reasons: [...new Set(violations.map(violation => violation.rule))] }))],
+    kept: model.frozen.filter(assignment => !restored.has(key(assignment))),
+    added: admitted.filter(assignment => !published.has(key(assignment))),
+    removed: model.published.filter(assignment => !proposed.has(key(assignment))),
+  };
 }
 
 /** The request that publishes `assignments` as proposed from `preview`, which fences it on what the preview read. */
