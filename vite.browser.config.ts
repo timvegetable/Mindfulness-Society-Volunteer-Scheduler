@@ -6,6 +6,7 @@ import base from './vite.config.ts';
 const routes: Record<string, string> = {
   '/__browser-check': '/test/browser/workspace.html',
   '/__role-check': '/test/browser/role-workspace.html',
+  '/__comparison-check': '/test/browser/scheduler-comparison.html',
 };
 function installRoutes(server: { middlewares: Connect.Server }) {
   server.middlewares.use((request, _response, next) => {
