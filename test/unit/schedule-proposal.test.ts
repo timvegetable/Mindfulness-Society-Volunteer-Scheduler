@@ -82,7 +82,7 @@ describe('reviewing a proposal for publication', () => {
     expect(result.derived).toEqual({
       backups: [{ sessionId: 'first', volunteerId: 'a', position: 1 }, { sessionId: 'first', volunteerId: 'c', position: 2 },
         { sessionId: 'second', volunteerId: 'b', position: 1 }, { sessionId: 'second', volunteerId: 'c', position: 2 }],
-      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1 }] });
+      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1, reasons: { available: 2, counts: { unassigned: 2 } } }] });
   });
   it('quietly drops assignments for sessions that started since the preview', () => {
     const input = busy();
@@ -157,6 +157,6 @@ describe('planning the restore of an earlier revision', () => {
     const reviewed = reviewProposal(input, midweek, plan.assignments);
     expect(reviewed.violations).toEqual([]);
     expect(reviewed.accepted).toEqual(plan.assignments);
-    expect(reviewed.derived!.shortfalls).toEqual([{ sessionId: 'second', required: 2, assigned: 0, missing: 2 }]);
+    expect(reviewed.derived!.shortfalls).toEqual([{ sessionId: 'second', required: 2, assigned: 0, missing: 2, reasons: { available: 3, counts: { unassigned: 3 } } }]);
   });
 });

@@ -49,7 +49,7 @@ describe('previewing a restore', () => {
     const preview = success(await app.request('admin.schedule.restore.preview', { outputRevision: 1 }));
     expect(preview.dropped).toEqual([{ sessionId: 'far-1', volunteerId: 'volunteer-1', reasons: ['unavailable'] }]);
     expect(preview.added).toEqual([pair('far-2', 'volunteer-2')]);
-    expect(preview.shortfalls).toEqual([{ sessionId: 'far-1', required: 1, assigned: 0, missing: 1 }]);
+    expect(preview.shortfalls).toEqual([{ sessionId: 'far-1', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } }]);
   });
   it('rejects the revision that is already published and one that does not exist', async () => {
     const app = await application(); await twoRevisions(app);
@@ -87,9 +87,9 @@ describe('restoring an earlier revision', () => {
   });
   it.each([
     ['is no longer available', "INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('away','volunteer-1','2026-11-02','unavailable','10:00','11:00','America/New_York')",
-      [pair('session-1', 'volunteer-1'), pair('far-2', 'volunteer-2')], [{ sessionId: 'far-1', required: 1, assigned: 0, missing: 1 }]],
+      [pair('session-1', 'volunteer-1'), pair('far-2', 'volunteer-2')], [{ sessionId: 'far-1', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } }]],
     ['is no longer eligible', "UPDATE volunteers SET interview_status='incomplete' WHERE id='volunteer-1'",
-      [pair('far-2', 'volunteer-2')], [{ sessionId: 'session-1', required: 1, assigned: 0, missing: 1 }, { sessionId: 'far-1', required: 1, assigned: 0, missing: 1 }]],
+      [pair('far-2', 'volunteer-2')], [{ sessionId: 'session-1', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } }, { sessionId: 'far-1', required: 1, assigned: 0, missing: 1, reasons: { available: 1, counts: { unassigned: 1 } } }]],
   ])('drops an assignment whose volunteer %s, leaving the session short', async (_name, change, expected, shortfalls) => {
     const app = await application(); await twoRevisions(app);
     await app.db.prepare(change).run();
@@ -107,7 +107,7 @@ describe('restoring an earlier revision', () => {
     expect(preview.dropped).toEqual([{ sessionId: 'far-2', volunteerId: 'volunteer-1', reasons: ['overlap'] }]);
     const restored = success(await restoreRevision(app, 3));
     expect(pairs(restored.assignments)).toEqual([pair('session-1', 'volunteer-1'), pair('far-1', 'volunteer-1')]);
-    expect(restored.run!.shortfalls).toEqual([{ sessionId: 'far-2', required: 1, assigned: 0, missing: 1 }]);
+    expect(restored.run!.shortfalls).toEqual([{ sessionId: 'far-2', required: 1, assigned: 0, missing: 1, reasons: { available: 2, counts: { 'covering-elsewhere': 1, unassigned: 1 } } }]);
   });
   it('keeps the published assignments the rules require, and says so, instead of undoing them', async () => {
     const app = await application();

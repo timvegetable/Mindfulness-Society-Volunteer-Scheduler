@@ -101,6 +101,8 @@ const volunteerRowActions = () => [...document.querySelectorAll('.volunteers-pan
 const volunteerChangeEntry = (id: string, at: string) => ({ id, occurredAt: at, actorId: 'u1', actorEmail: 'admin@example.test', volunteerId: 'v1', volunteerName: 'Alex Example', kind: 'updated' as const, changedFields: [{ field: 'name' as const, before: 'A', after: 'B' }] });
 const volunteerRows = () => [...document.querySelectorAll('.volunteers-panel tbody tr')];
 
+const explanations = () => [...document.querySelectorAll('.schedule-panel .shortfall-reasons')].map(node => node.textContent);
+
 const openVersions = async () => {
   const panel = document.querySelector<HTMLDetailsElement>('.schedule-versions')!;
   panel.open = true; panel.dispatchEvent(new Event('toggle')); await settle();
@@ -267,7 +269,7 @@ describe('client DOM behaviors', () => {
     expect(document.querySelector('tbody')?.textContent).not.toContain('opal-senior-center');
     expect(document.querySelector('tbody')?.textContent).not.toContain('An older readable label');
     click('Preview schedule'); await settle(); click('Preview'); await settle();
-    expect(document.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe('2');
+    expect(document.querySelector('tbody tr:last-child td:last-child .shortfall')?.textContent).toBe('2');
     expect(document.querySelector('tbody')?.textContent).toContain('Opal Senior Center');
     expect(document.querySelector('tbody')?.textContent).toContain('Historical name');
     expect(document.querySelector('tbody')?.textContent).toContain('UNIV100-0123: Professor Ada Example');
@@ -380,6 +382,21 @@ describe('client DOM behaviors', () => {
     expect(requests.filter(item => item.operation === 'admin.schedule.preview')).toHaveLength(1);
     click('Publish schedule'); await settle();
     expect(requests.find(item => item.operation === 'admin.schedule.rerun')?.expectedRevision).toBe(7);
+  });
+  it('explains each shortfall in the published schedule and in the preview, and says when reasons were not recorded', async () => {
+    roles = ['administrator'];
+    const sessions = ['2026-10-02', '2026-10-09'].map((date, i) => ({ ...session, id: `short-${i}`, date }));
+    const shortfalls = [
+      { sessionId: 'short-0', required: 1, assigned: 0, missing: 1, reasons: { available: 3, counts: { 'weekly-limit': 2, 'travel-buffer': 1 } } },
+      { sessionId: 'short-1', required: 1, assigned: 0, missing: 1 },
+    ];
+    adminSchedule = { ...base, run: null, sessions, assignments: [], backups: [], shortfalls, volunteers: [volunteer], centers: [sessionCenter], stale: false };
+    previewInputs = { publishedRevision: 1, published: [], availabilityExceptions: unavailableOn('v1', ...sessions.map(item => item.date)) };
+    await signIn();
+    expect(explanations()).toEqual(['Short 1 of 1. 3 available: 1 blocked by travel buffer, 2 at weekly limit.', 'Short 1 of 1. Reasons were not recorded for this schedule.']);
+    expect(document.querySelector('.schedule-panel .has-shortfall')?.textContent).toBe('1');
+    click('Preview schedule'); await settle(); click('Preview'); await settle();
+    expect(explanations()).toEqual(['Short 1 of 1. No one available.', 'Short 1 of 1. No one available.']);
   });
   it('blocks publication if preview and displayed session revisions differ', async () => {
     roles = ['administrator']; previewRevision = 8; confirmAnswer = true; await signIn(); click('Preview schedule'); await settle();

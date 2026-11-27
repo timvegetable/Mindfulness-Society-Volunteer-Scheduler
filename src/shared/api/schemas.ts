@@ -3,7 +3,7 @@ import { roles } from '../domain/roles';
 import { isISODate } from '../domain/dates';
 import { operations } from './operations';
 import type { Operation } from './operations';
-import { applicationTimeZone, volunteerChangeFields, volunteerChangeKinds } from '../domain/models';
+import { applicationTimeZone, shortfallReasons, volunteerChangeFields, volunteerChangeKinds } from '../domain/models';
 import { ruleNames } from '../domain/schedule-rules';
 export type { Operation } from './operations';
 
@@ -44,7 +44,9 @@ export const CandidateSchema = object({ id: text, centerId: text, weekday: workd
 export const SessionSchema = object({ id: text, kind: Schema.Literals(['center', 'univ100']), centerId: Schema.NullOr(text), title: text, date, ...interval, timeZone: zone, requiredStaffCount: count, status: Schema.Literals(['locked', 'proposed', 'confirmed', 'cancelled']), sourceCandidateId: maybeText, ...timestamps }).check(validInterval);
 export const AssignmentSchema = object({ id: text, sessionId: text, volunteerId: text, scheduleRevision: revision, status: Schema.Literals(['assigned', 'cancelled']), createdAt: maybeText, cancelledAt: maybeText, cancellationReason: maybeText });
 export const BackupSchema = object({ id: text, sessionId: text, volunteerId: text, scheduleRevision: revision, position: integer.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })), status: Schema.Literals(['available', 'promoted', 'skipped']) });
-export const ShortfallSchema = object({ sessionId: text, required: count, assigned: count, missing: count });
+/** Counts per reason only (at most one entry for each reason), so a stored shortfall stays small. */
+export const ShortfallReasonsSchema = object({ available: revision, counts: object(Object.fromEntries(shortfallReasons.map(reason => [reason, Schema.optionalKey(revision)])) as Record<typeof shortfallReasons[number], Schema.optionalKey<typeof revision>>) });
+export const ShortfallSchema = object({ sessionId: text, required: count, assigned: count, missing: count, reasons: Schema.optionalKey(ShortfallReasonsSchema) });
 export const SchedulingRunSchema = object({ id: text, inputRevision: revision, outputRevision: revision, status: Schema.Literals(['staged', 'completed', 'failed']), startedAt: maybeText, completedAt: maybeText, assignmentIds: Schema.Array(text), backupIds: Schema.Array(text), shortfalls: Schema.Array(ShortfallSchema), diagnostic: maybeText, publishedBy: maybeText });
 export const ImportParticipantSchema = object({ id: text, name: Schema.String, email: Schema.NullOr(Schema.String), intervals: Schema.Array(WeeklyIntervalSchema), identityStable: Schema.optionalKey(Schema.Boolean) });
 export const StagedParticipantSchema = object({ ...ImportParticipantSchema.fields, volunteerId: Schema.NullOr(text), pendingReason: Schema.optionalKey(Schema.Literals(['new', 'ambiguous', 'missing-identity', 'unstable-identity'])) });

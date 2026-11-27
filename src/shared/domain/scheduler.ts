@@ -1,8 +1,9 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { instantMilliseconds, sessionsOverlap } from './availability';
 import { defaultCutoverDate, scheduleModel, weeklyLimit } from './schedule-rules';
-import type { RuleSettings, ScheduleModel } from './schedule-rules';
-import type { Assignment, Backup, ProposedAssignment, ScheduleOutput, SchedulingRun, Session, Snapshot, Volunteer } from './models';
+import type { RuleSettings, ScheduleModel, Violation } from './schedule-rules';
+import { shortfallReasons } from './models';
+import type { Assignment, Backup, ProposedAssignment, ScheduleOutput, SchedulingRun, Session, Shortfall, ShortfallReason, Snapshot, Volunteer } from './models';
 
 export function currentRun<Run extends Pick<SchedulingRun, 'id' | 'status' | 'outputRevision'>>(snapshot: { schedulingRuns: ReadonlyArray<Run> }): Run | null {
   return snapshot.schedulingRuns.filter((run) => run.status === 'completed').sort((a, b) => b.outputRevision - a.outputRevision || a.id.localeCompare(b.id))[0] ?? null;
@@ -88,18 +89,10 @@ export function generateSchedule(snapshot: Snapshot, now: string, cutoverDate = 
  */
 export function deriveSchedule(snapshot: Snapshot, model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>): Pick<ScheduleOutput, 'backups' | 'shortfalls'> {
   const rankVolunteers = volunteerRanker(snapshot);
-  const bySession = new Map<string, Set<string>>(), byVolunteer = new Map<string, Array<ProposedAssignment>>();
-  const counts = new Map<string, number>();
-  for (const assignment of assignments) {
-    if (!model.order.has(assignment.sessionId) || bySession.get(assignment.sessionId)?.has(assignment.volunteerId)) {continue;}
-    bySession.set(assignment.sessionId, (bySession.get(assignment.sessionId) ?? new Set()).add(assignment.volunteerId));
-    byVolunteer.set(assignment.volunteerId, [...byVolunteer.get(assignment.volunteerId) ?? [], assignment]);
-    counts.set(assignment.volunteerId, (counts.get(assignment.volunteerId) ?? 0) + 1);
-  }
-  const output: Pick<ScheduleOutput, 'backups' | 'shortfalls'> = { backups: [], shortfalls: [] };
+  const { bySession, byVolunteer, counts } = indexAssignments(model, assignments);
+  const output: Pick<ScheduleOutput, 'backups' | 'shortfalls'> = { backups: [], shortfalls: shortfallsOf(model, bySession, byVolunteer) };
   for (const session of model.sessions) {
     const assigned = bySession.get(session.id) ?? new Set<string>();
-    if (assigned.size < session.requiredStaffCount) {output.shortfalls.push({ sessionId: session.id, required: session.requiredStaffCount, assigned: assigned.size, missing: session.requiredStaffCount - assigned.size });}
     const ruled = model.ruled(session.id);
     const own = (volunteerId: string) => byVolunteer.get(volunteerId) ?? [];
     const backups = rankVolunteers(model.candidates(session.id).filter(volunteer => !assigned.has(volunteer.id)
@@ -108,6 +101,53 @@ export function deriveSchedule(snapshot: Snapshot, model: ScheduleModel, assignm
     output.backups.push(...backups.map((volunteer, index) => ({ sessionId: session.id, volunteerId: volunteer.id, position: index + 1 })));
   }
   return output;
+}
+/** Upcoming sessions the accepted assignments leave short, in session order, each with the reasons available volunteers were not placed. */
+export function deriveShortfalls(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>): Array<Shortfall> {
+  const { bySession, byVolunteer } = indexAssignments(model, assignments);
+  return shortfallsOf(model, bySession, byVolunteer);
+}
+function indexAssignments(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>) {
+  const bySession = new Map<string, Set<string>>(), byVolunteer = new Map<string, Array<ProposedAssignment>>();
+  const counts = new Map<string, number>();
+  for (const assignment of assignments) {
+    if (!model.order.has(assignment.sessionId) || bySession.get(assignment.sessionId)?.has(assignment.volunteerId)) {continue;}
+    bySession.set(assignment.sessionId, (bySession.get(assignment.sessionId) ?? new Set()).add(assignment.volunteerId));
+    byVolunteer.set(assignment.volunteerId, [...byVolunteer.get(assignment.volunteerId) ?? [], assignment]);
+    counts.set(assignment.volunteerId, (counts.get(assignment.volunteerId) ?? 0) + 1);
+  }
+  return { bySession, byVolunteer, counts };
+}
+function shortfallsOf(model: ScheduleModel, bySession: ReadonlyMap<string, ReadonlySet<string>>, byVolunteer: ReadonlyMap<string, ReadonlyArray<ProposedAssignment>>): Array<Shortfall> {
+  const shortfalls: Array<Shortfall> = [];
+  for (const session of model.sessions) {
+    const assigned = bySession.get(session.id) ?? new Set<string>();
+    if (assigned.size >= session.requiredStaffCount) {continue;}
+    const placed = [...assigned].map(volunteerId => ({ sessionId: session.id, volunteerId }));
+    const found = new Map<ShortfallReason, number>();
+    let available = 0;
+    for (const volunteer of model.candidates(session.id)) {
+      if (assigned.has(volunteer.id)) {continue;}
+      available++;
+      const own = byVolunteer.get(volunteer.id) ?? [];
+      const reason = shortfallReason(model, bySession, session.id, volunteer.id, own, model.blockers([...own, ...placed], session.id, volunteer.id));
+      found.set(reason, (found.get(reason) ?? 0) + 1);
+    }
+    const counts = Object.fromEntries(shortfallReasons.filter(reason => found.has(reason)).map(reason => [reason, found.get(reason)!]));
+    shortfalls.push({ sessionId: session.id, required: session.requiredStaffCount, assigned: assigned.size, missing: session.requiredStaffCount - assigned.size, reasons: { available, counts } });
+  }
+  return shortfalls;
+}
+/** The one reason an available volunteer is not in a short session, from the rules `blockers` reports and the weekly limit. */
+function shortfallReason(model: ScheduleModel, bySession: ReadonlyMap<string, ReadonlySet<string>>, sessionId: string, volunteerId: string,
+  own: ReadonlyArray<ProposedAssignment>, blocked: ReadonlyArray<Violation>): ShortfallReason {
+  const conflicts = blocked.filter(violation => violation.rule === 'overlap' || violation.rule === 'travel-buffer');
+  if (conflicts.some(violation => bySession.get(violation.otherSessionId ?? '')?.size === 1)) {return 'covering-elsewhere';}
+  if (blocked.some(violation => violation.rule === 'overlap')) {return 'overlap';}
+  if (blocked.some(violation => violation.rule === 'travel-buffer')) {return 'travel-buffer';}
+  if (blocked.some(violation => violation.rule === 'rank-3-pair')) {return 'rank-3-pair';}
+  if (model.ruled(sessionId) && model.weekLoad(own, volunteerId, sessionId) >= weeklyLimit) {return 'weekly-limit';}
+  return 'unassigned';
 }
 export interface BackupChoice { selected: Backup | null; skipped: Array<Backup>; remaining: Array<Backup> }
 /**

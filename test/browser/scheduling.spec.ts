@@ -529,6 +529,23 @@ test('an administrator downloads the template, previews a session CSV and adds i
   await expect(page.getByRole('button', { name: /^Add \d+ session/ })).toHaveCount(0);
 });
 
+test('schedule shortfalls say why volunteers were not placed, in the published schedule and the preview', async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.goto(`/__browser-check?reference=1&width=${viewport.width}&height=${viewport.height}`);
+  const panel = page.locator('.schedule-panel');
+  const reasons = panel.locator('.shortfall-reasons');
+  await expect(reasons).toHaveText([
+    'Short 2 of 2. 3 available: 1 blocked by travel buffer, 2 at weekly limit.',
+    'Short 2 of 2. Reasons were not recorded for this schedule.',
+  ]);
+  await expect(panel.locator('.has-shortfall').first()).toHaveText('2');
+  await checkLayout(page);
+  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(panel.locator('.shortfall-reasons').first()).toContainText('Short 2 of 2.');
+  await checkLayout(page);
+});
+
 test('published versions page in 50s and a restore is reviewed before it is confirmed', async ({ page }) => {
   const errors: Array<string> = [];
   page.on('pageerror', error => errors.push(error.message));

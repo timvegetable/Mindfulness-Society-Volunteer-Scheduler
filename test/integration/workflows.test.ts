@@ -397,7 +397,7 @@ describe('schedule publication and cancellation', () => {
     const app = await application(); await addPublishedFixture(app);
     await app.db.prepare("UPDATE volunteers SET interview_status='incomplete' WHERE id IN ('volunteer-2','volunteer-3')").run();
     const result = success(await app.request('volunteer.assignment.cancel', { assignmentId: 'assignment-1' }, 'volunteer'));
-    expect(result.promotedAssignment).toBeNull(); expect(result.shortfall).toEqual({ sessionId: 'session-1', required: 1, assigned: 0, missing: 1 });
+    expect(result.promotedAssignment).toBeNull(); expect(result.shortfall).toEqual({ sessionId: 'session-1', required: 1, assigned: 0, missing: 1, reasons: { available: 0, counts: {} } });
     expect(success(await app.request('admin.schedule.read')).shortfalls).toEqual([result.shortfall]);
   });
   it('keeps mutations committed when email fails and does not repeat notification on replay', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/domain/models';
-import { groupWeeklyScheduleRows } from '../../src/shared/domain/schedule-presentation';
+import { groupWeeklyScheduleRows, shortfallText } from '../../src/shared/domain/schedule-presentation';
 import type { ScheduleOccurrence } from '../../src/shared/domain/schedule-presentation';
 
 const baseSession: Session = {
@@ -75,5 +75,31 @@ describe('weekly schedule presentation', () => {
     expect(groupWeeklyScheduleRows(nonweekly)).toEqual(nonweekly.map(row => ({ occurrences: [row], weekly: false })));
     expect(groupWeeklyScheduleRows(univ100)).toEqual(univ100.map(row => ({ occurrences: [row], weekly: false })));
     expect(groupWeeklyScheduleRows([candidateCreated])).toEqual([{ occurrences: [candidateCreated], weekly: false }]);
+  });
+});
+
+const weeklyLimited = (n: number) => ({ available: n, counts: { 'weekly-limit': n } });
+describe('shortfall explanation text', () => {
+  const short = { sessionId: 's', required: 2, assigned: 1, missing: 1 };
+  it('lists the available volunteers and how many fall under each reason', () => {
+    expect(shortfallText({ ...short, reasons: { available: 3, counts: { 'travel-buffer': 1, 'weekly-limit': 2 } } }))
+      .toBe('Short 1 of 2. 3 available: 1 blocked by travel buffer, 2 at weekly limit.');
+  });
+  it('says no one is available when the count is zero', () => {
+    expect(shortfallText({ ...short, reasons: { available: 0, counts: {} } })).toBe('Short 1 of 2. No one available.');
+  });
+  it.each([
+    ['covering-elsewhere', '1 covering a session that would otherwise have no one'], ['overlap', '1 already assigned to an overlapping session'],
+    ['rank-3-pair', '1 would pair two rank-3 volunteers'], ['unassigned', '1 free but not assigned'],
+  ] as const)('words the %s reason', (reason, text) => {
+    expect(shortfallText({ ...short, reasons: { available: 1, counts: { [reason]: 1 } } })).toBe(`Short 1 of 2. 1 available: ${text}.`);
+  });
+  it('says reasons were not recorded for a shortfall saved before they were', () => {
+    expect(shortfallText(short)).toBe('Short 1 of 2. Reasons were not recorded for this schedule.');
+  });
+  it('does not group dates whose shortfalls have different reasons', () => {
+    const dates = ['2026-10-02', '2026-10-09', '2026-10-16'];
+    const rows = dates.map((date, index) => occurrence(date, `r-${index}`, { unfilledCount: 1, shortfall: { ...short, sessionId: `r-${index}`, reasons: weeklyLimited(index === 2 ? 2 : 1) } }));
+    expect(groupWeeklyScheduleRows(rows).every(row => !row.weekly)).toBe(true);
   });
 });

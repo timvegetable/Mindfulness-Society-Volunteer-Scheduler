@@ -462,10 +462,10 @@ textarea {
   padding: 1.2rem 1.25rem;
 }
 .schedule-panel th:first-child {
-  width: 35%;
+  width: 30%;
 }
 .schedule-panel th:last-child {
-  width: 10%;
+  width: 22%;
 }
 .schedule-panel table:has(th:nth-child(5)) th:nth-child(2) {
   width: 14%;
@@ -533,10 +533,10 @@ textarea {
   width: 14%;
 }
 .schedule-panel .schedule-diff th:first-child {
-  width: 33%;
+  width: 27%;
 }
 .schedule-panel .schedule-diff th:last-child {
-  width: 16%;
+  width: 25%;
 }
 .schedule-unfilled-change {
   display: flex;
@@ -557,10 +557,10 @@ textarea {
   border-radius: 0;
 }
 .schedule-panel .schedule-diff th:nth-child(3) {
-  width: 21%;
+  width: 17%;
 }
 .schedule-panel .schedule-diff th:nth-child(4) {
-  width: 16%;
+  width: 17%;
 }
 .schedule-change-summary strong {
   color: var(--ink);
@@ -688,6 +688,15 @@ textarea {
   color: #775014;
   text-align: center;
   font-weight: 600;
+}
+.shortfall-cell {
+  display: grid;
+  justify-items: end;
+  gap: 0.3rem;
+}
+.shortfall-reasons {
+  max-width: 100%;
+  text-align: right;
 }
 .brand-badge {
   display: flex;

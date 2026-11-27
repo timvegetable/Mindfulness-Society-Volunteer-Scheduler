@@ -72,7 +72,12 @@ let schedule: ResultOf<'admin.schedule.read'> = {
 if (new URLSearchParams(location.search).has('reference')) {
   const referenceSessions = sessions.slice(0, 5).map((session, i) => ({ ...session, status: i === 2 ? 'cancelled' as const : 'locked' as const }));
   const referenceAssignments = [1, 4].flatMap(i => [0, 1].map(j => ({ id: `synthetic-a${i}-${j}`, sessionId: sessions[i]!.id, volunteerId: volunteers[j]!.id, scheduleRevision: 1, status: 'assigned' as const })));
-  schedule = { ...schedule, sessions: referenceSessions, assignments: referenceAssignments, run: { id: 'synthetic-run', inputRevision: 1, outputRevision: 1, status: 'completed', assignmentIds: referenceAssignments.map(item => item.id), backupIds: [], shortfalls: [] } };
+  const referenceShortfalls = [
+    { sessionId: sessions[0]!.id, required: 2, assigned: 0, missing: 2, reasons: { available: 3, counts: { 'weekly-limit': 2, 'travel-buffer': 1 } } },
+    // Saved before reasons were recorded.
+    { sessionId: sessions[3]!.id, required: 2, assigned: 0, missing: 2 },
+  ];
+  schedule = { ...schedule, shortfalls: referenceShortfalls, sessions: referenceSessions, assignments: referenceAssignments, run: { id: 'synthetic-run', inputRevision: 1, outputRevision: 1, status: 'completed', assignmentIds: referenceAssignments.map(item => item.id), backupIds: [], shortfalls: [] } };
 }
 // Synthetic dates and staffing mirror the supplied diff reference's structure.
 const diffReference = new URLSearchParams(location.search).has('diff-reference');

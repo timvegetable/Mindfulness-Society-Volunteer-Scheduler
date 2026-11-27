@@ -1,8 +1,8 @@
 import { compareSchedule } from '../shared/domain/schedule-diff';
 import { ApiClient, ApiError } from './api';
-import type { Candidate, Session, Volunteer, VolunteerChangeKind } from '../shared/domain/models';
+import type { Candidate, Session, Shortfall, Volunteer, VolunteerChangeKind } from '../shared/domain/models';
 import { formatSessionTitle } from '../shared/domain/session-label';
-import { groupWeeklyScheduleRows, ruleDescriptions } from '../shared/domain/schedule-presentation';
+import { groupWeeklyScheduleRows, ruleDescriptions, shortfallText } from '../shared/domain/schedule-presentation';
 import { proposeSchedule, publicationRequest } from '../shared/domain/schedule-proposal';
 import type { GroupedScheduleRow, ScheduleOccurrence } from '../shared/domain/schedule-presentation';
 import { instantMilliseconds, sessionsStartingAfter } from '../shared/domain/availability';
@@ -521,8 +521,10 @@ function scheduleSession(group: GroupedScheduleRow, centers: ResultOf<'admin.sch
   } else {append(cell, el('span', `${session.date} · ${timeRange(session.start, session.end)}`, 'session-time'));}
   return cell;
 }
-function scheduleShortfall(count: number) {
-  return el('span', String(count), count > 0 ? 'shortfall has-shortfall' : 'shortfall');
+function scheduleShortfall(count: number, shortfall?: Shortfall) {
+  const badge = el('span', String(count), count > 0 ? 'shortfall has-shortfall' : 'shortfall');
+  if (count === 0) {return badge;}
+  return append(el('div', '', 'shortfall-cell'), badge, ...(shortfall ? [el('span', shortfallText(shortfall), 'session-time shortfall-reasons')] : []));
 }
 
 type ScheduleAssignmentDisplay = { sessionId: string; volunteerId: string; status?: 'assigned' | 'cancelled' };
@@ -532,12 +534,17 @@ function scheduleOccurrences(
   sessions: ReadonlyArray<Session>,
   assignments: ReadonlyArray<ScheduleAssignmentDisplay>,
   backups: ReadonlyArray<ScheduleBackupDisplay>,
+  shortfalls: ReadonlyArray<Shortfall>,
 ): Array<ScheduleOccurrence> {
   return sessions.map(session => {
     const assignedVolunteerIds = assignments.flatMap(item => item.sessionId === session.id && (item.status === undefined || item.status === 'assigned') ? [item.volunteerId] : []);
     const orderedBackupVolunteerIds = backups.filter(item => item.sessionId === session.id && (item.status === undefined || item.status === 'available'))
       .sort((left, right) => left.position - right.position).map(item => item.volunteerId);
-    return { session, assignedVolunteerIds, orderedBackupVolunteerIds, unfilledCount: unfilledPlaces(session, assignedVolunteerIds.length) };
+    const unfilledCount = unfilledPlaces(session, assignedVolunteerIds.length);
+    const occurrence: ScheduleOccurrence = { session, assignedVolunteerIds, orderedBackupVolunteerIds, unfilledCount };
+    const shortfall = unfilledCount > 0 ? shortfalls.find(item => item.sessionId === session.id) : undefined;
+    if (shortfall) {occurrence.shortfall = shortfall;}
+    return occurrence;
   });
 }
 
@@ -586,7 +593,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     catch (error) { showRejection(error); throw error; }
     await refreshView('schedule', 'The reviewed schedule has been published.', '.schedule-toolbar button');
   }); publish.disabled = true; publish.hidden = true;
-  const publishedOccurrences = scheduleOccurrences(data.sessions, data.assignments, data.backups);
+  const publishedOccurrences = scheduleOccurrences(data.sessions, data.assignments, data.backups, data.shortfalls);
   let previewOccurrences: Array<ScheduleOccurrence> | undefined;
   let comparison: ReturnType<typeof compareSchedule> | undefined;
   type ScheduleMode = 'Published' | 'Preview' | 'Changes';
@@ -610,7 +617,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     previewRevision = preview.dataRevision;
     const previewSessions = sessionsStartingAfter(preview.sessions, Date.parse(preview.now)).filter(session => session.status !== 'cancelled');
     const previewSessionIds = new Set(previewSessions.map(session => session.id));
-    previewOccurrences = scheduleOccurrences(previewSessions, proposal.assignments, proposal.backups);
+    previewOccurrences = scheduleOccurrences(previewSessions, proposal.assignments, proposal.backups, proposal.shortfalls);
     const comparablePublished = publishedOccurrences.filter(row => previewSessionIds.has(row.session.id));
     comparison = compareSchedule(comparablePublished, previewOccurrences);
     mode = comparison.changedDates ? 'Changes' : 'Preview';
@@ -622,7 +629,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
   function occurrenceTable(rows: ReadonlyArray<ScheduleOccurrence>, published: boolean) {
     return table(published ? ['Session', 'Status', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'] : ['Session', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'], groupWeeklyScheduleRows(rows).map(group => {
       const occurrence = group.occurrences[0]!;
-      return [scheduleSession(group, data.centers), ...(published ? [statusPill(occurrence.session.status)] : []), names(occurrence.assignedVolunteerIds, data.volunteers), names(occurrence.orderedBackupVolunteerIds, data.volunteers), scheduleShortfall(occurrence.unfilledCount)];
+      return [scheduleSession(group, data.centers), ...(published ? [statusPill(occurrence.session.status)] : []), names(occurrence.assignedVolunteerIds, data.volunteers), names(occurrence.orderedBackupVolunteerIds, data.volunteers), scheduleShortfall(occurrence.unfilledCount, occurrence.shortfall)];
     }));
   }
   function staffing(row: ScheduleOccurrence, previous?: ScheduleOccurrence) {
@@ -658,7 +665,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
           const label = change.labels.find(value => !['Newly unfilled', 'Newly filled'].includes(value)) ?? change.labels[0]!;
           labels.append(el('span', label, 'session-status'));
           const unfilled = el('div', '', 'schedule-unfilled-change');
-          append(unfilled, el('span', `each date: ${change.published.unfilledCount} →`, 'session-time'), scheduleShortfall(change.preview.unfilledCount));
+          append(unfilled, el('span', `each date: ${change.published.unfilledCount} →`, 'session-time'), scheduleShortfall(change.preview.unfilledCount, change.preview.shortfall));
           return [scheduleSession(group, data.centers, true, index === 0), labels, staffing(change.published, change.preview), staffing(change.preview), unfilled];
         }));
         changesTable.classList.add('schedule-diff'); frame.append(changesTable);
