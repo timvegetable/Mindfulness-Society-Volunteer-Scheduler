@@ -459,6 +459,23 @@ test('schedule changes show before and after staffing and preserve the preview a
 });
 
 
+test('a rejected publication lists the rules it broke and keeps the page contained', async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.goto(`/__browser-check?weekly-schedule=1&reject-publish=1&width=${viewport.width}&height=${viewport.height}`);
+  await page.getByRole('button', { name: 'Preview schedule', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.getByRole('button', { name: 'Publish schedule', exact: true }).click();
+  const rejection = page.locator('.schedule-rejection');
+  await expect(rejection).toBeVisible();
+  await expect(rejection.locator('li')).toHaveCount(2);
+  await expect(rejection.locator('li').first()).toContainText('would have more than 3 sessions that week');
+  await expect(rejection.locator('li').nth(1)).toContainText('is also assigned to an overlapping session');
+  await expect(page.locator('.status')).toContainText('The schedule breaks 2 scheduling rules');
+  await checkLayout(page);
+  await page.getByRole('button', { name: 'Refresh preview', exact: true }).click();
+  await expect(rejection).toBeHidden();
+});
+
 test('schedule diff follows the supplied grouped-date reference', async ({ page }) => {
   const viewport = page.viewportSize()!;
   await page.goto(`/__browser-check?diff-reference&width=${viewport.width}&height=${viewport.height}`);

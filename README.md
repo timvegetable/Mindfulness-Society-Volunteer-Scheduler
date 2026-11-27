@@ -65,6 +65,12 @@ For an existing local database, add the schedule change email outbox without res
 npx wrangler d1 execute DB --local --file=migrations/0007_schedule_change_emails.sql
 ```
 
+For an existing local database, record which administrator published each schedule revision (run once; SQLite cannot add a column twice):
+
+```sh
+npx wrangler d1 execute DB --local --file=migrations/0008_schedule_publisher.sql
+```
+
 Wrangler emulates the configured Queues locally; development does not require creating remote queues. Do not rerun the destructive initializer or seed an existing private roster just to add the pipeline.
 
 
@@ -178,7 +184,7 @@ GitHub Actions runs these checks on pushes and pull requests, with a manual run 
 - `src/shared/` contains Effect Schemas and pure intervals, availability, scheduling, coverage, and insights.
 - `src/worker/` contains typed Effect workflows, capability services, D1 repositories, and the HTTP boundary.
 - `src/client/` contains the SPA and response validation. Google credentials remain in memory only.
-- `schema.sql` is the destructive local initializer; `migrations/0001_idempotency.sql` through `migrations/0007_schedule_change_emails.sql` are additive migrations.
+- `schema.sql` is the destructive local initializer; `migrations/0001_idempotency.sql` through `migrations/0008_schedule_publisher.sql` are additive migrations.
 
 Every mutation requires a reviewed `expectedRevision` and an `idempotencyKey`. Replays are scoped by actor and operation and compare a canonical serialization of validated, normalized payloads. Identical retries return the stored response bytes even after other writes advance the revision; changed input with the same key is rejected.
 
@@ -192,7 +198,7 @@ At 48 scheduled checks/day, an unchanged check normally has five deliveries (sta
 
 Schedule change emails compare the upcoming, non-cancelled assignments of the previously published run with the newly committed one. Each volunteer whose sessions were added or removed (a move is both) gets one email per publication; a first publication or an unchanged one sends none. The messages are written to the `schedule_change_emails` outbox in the publication's own transaction and sent only after it commits. The publish request sends at most one batch of 10. Each maintenance Queue delivery sends another batch of 10, so a large publication drains over later 30-minute checks. That keeps an invocation within the Workers Free limits of 50 external subrequests (Gmail uses two per message) and 50 D1 queries. It also stays within Resend's 10 requests per second, because sends are sequential. Resend's free plan also caps sending at 100 emails/day, and a capped send fails like any other. A failed send is retried after at least five minutes and marked failed after three attempts. Failures never undo or block the publication. The Schedule tab shows administrators the latest affected publication's waiting and failed emails, with each failed recipient. Outbox rows are kept for 30 days.
 
-Publication retains old outputs and chooses the greatest completed output revision. Schedule preview writes nothing. Candidate confirmation consumes one proposal into its next dated occurrence. Advisory candidate coverage does not reserve volunteers. Insights are computed from current data, without a persisted cache. A scheduling calculation reuses normalized availability from its fixed input snapshot; bounded caches retain at most 256 pure weekday and local-instant conversions each. New York daylight-saving conversion still uses Temporal. Users, roles and mutable application data are read from D1 for every request.
+Publication retains old outputs and chooses the greatest completed output revision. Schedule preview writes nothing and returns the scheduling inputs (upcoming sessions from the start of the current New York week, eligible volunteers with their availability, the published assignments and the cutover date); the administrator's browser computes the proposed schedule from them with the shared allocator. Publishing submits only the reviewed assignments, grouped by session, with the scheduling-input revision and published revision the preview read; the Worker rejects a stale revision (asking the administrator to preview again), quietly leaves out sessions that have started, checks every hard rule, derives backup lists and shortfalls itself and records the publishing administrator on `scheduling_runs.published_by`. Published assignments for sessions before the cutover are kept unless the volunteer is now unavailable or ineligible or the session changed or was cancelled. A publish from a page loaded before this change is refused with a request to refresh and preview again. See [the publication measurements](docs/performance/reviewed-schedule-publication.md). Candidate confirmation consumes one proposal into its next dated occurrence. Advisory candidate coverage does not reserve volunteers. Insights are computed from current data, without a persisted cache. A scheduling calculation reuses normalized availability from its fixed input snapshot; bounded caches retain at most 256 pure weekday and local-instant conversions each. New York daylight-saving conversion still uses Temporal. Users, roles and mutable application data are read from D1 for every request.
 
 
 The approved prepared-reader candidate is documented in the [implementation record](docs/performance/schedule-read-implementation.md). The tracked main configuration defaults to disabled; the separately approved production configuration is enabled. The [production trial](docs/releases/6-prepared-schedule-reader.md) measured schedule reads at 3–5 ms summed caller/reader CPU, including the first observed read after redeploying both Workers. Broader first-use endpoint and writer CPU gates remain open under issue #6.
@@ -223,6 +229,8 @@ npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.ma
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0006_volunteer_changes.sql
 # PRODUCTION WRITE: explicit approval required before releasing schedule change emails. Set vars.APP_URL in the private config first.
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0007_schedule_change_emails.sql
+# PRODUCTION WRITE: explicit approval required before releasing reviewed-schedule publishing. Run once, before the Worker that writes `published_by`.
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0008_schedule_publisher.sql
 # PRODUCTION SECRET WRITE: explicit approval required; enter the key interactively.
 npx wrangler secret put EMAIL_API_KEY --config wrangler.main.production.local.json
 # PRODUCTION SECRET WRITE: generate and securely store a separate 32-byte base64url key before entering it.

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { deliverScheduleChangeEmails } from '../../src/worker/scheduleChangeDelivery';
 import { addPublishedFixture, createApplication, success } from '../helpers/application';
 import type { Application } from '../helpers/application';
+import { publishProposal, reviewedPublication } from '../helpers/schedule';
 
 const apps: Array<Application> = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.dispose())); });
@@ -26,7 +27,7 @@ describe('schedule change emails', () => {
     const app = await application();
     await publishedWithAlexUnavailable(app, true);
 
-    const published = success(await app.request('admin.schedule.rerun'));
+    const published = success(await publishProposal(app));
     expect(published.assignments.map(({ sessionId, volunteerId }) => [sessionId, volunteerId]).sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual([['session-1', 'volunteer-2'], ['session-2', 'volunteer-1']]);
 
     const emails = changeEmails(app);
@@ -49,7 +50,7 @@ describe('schedule change emails', () => {
   it('lists only removed sessions for a volunteer who lost an assignment', async () => {
     const app = await application();
     await publishedWithAlexUnavailable(app, false);
-    success(await app.request('admin.schedule.rerun'));
+    success(await publishProposal(app));
     const alex = changeEmails(app).find(email => email.to[0] === 'alex@example.test');
     expect(alex!.text).toContain('Removed:\n- Monday, October 5, 2026, 10:00 AM–11:00 AM (Eastern Time), North Center\n\nView your schedule:');
     expect(alex!.text).not.toContain('Added:');
@@ -57,9 +58,9 @@ describe('schedule change emails', () => {
 
   it('sends no change email for a first publish or a publish that changes nobody', async () => {
     const app = await application();
-    const first = success(await app.request('admin.schedule.rerun'));
+    const first = success(await publishProposal(app));
     expect(first.assignments).toHaveLength(1);
-    const second = success(await app.request('admin.schedule.rerun'));
+    const second = success(await publishProposal(app));
     expect(second.run!.outputRevision).toBe(first.run!.outputRevision + 1);
     expect(app.notifications).toEqual([]);
     expect(success(await app.request('admin.schedule.emails.read')).delivery).toBeNull();
@@ -69,14 +70,15 @@ describe('schedule change emails', () => {
     const app = await application({ emailFails: true });
     await publishedWithAlexUnavailable(app, true);
     const metadata = { expectedRevision: 0, idempotencyKey: 'publish-with-failing-email' };
-    const published = await app.request('admin.schedule.rerun', {}, 'admin', metadata);
+    const request = await reviewedPublication(app);
+    const published = await app.request('admin.schedule.rerun', request, 'admin', metadata);
     expect(published.ok).toBe(true);
     expect((await app.read()).schedulingRuns.map(run => run.outputRevision).sort((a, b) => a - b)).toEqual([1, 2]);
     expect(changeEmails(app)).toHaveLength(2);
     expect(success(await app.request('admin.schedule.emails.read')).delivery).toEqual({ scheduleRevision: 2, sent: 0, pending: 2, failed: [] });
 
     // A replay neither queues nor sends the emails again; retries wait for the backoff.
-    expect(await app.request('admin.schedule.rerun', {}, 'admin', metadata)).toEqual(published);
+    expect(await app.request('admin.schedule.rerun', request, 'admin', metadata)).toEqual(published);
     expect(await deliver(app)).toBe(0);
     expect(changeEmails(app)).toHaveLength(2);
 
@@ -93,7 +95,7 @@ describe('schedule change emails', () => {
   it('delivers a retried email once the provider recovers', async () => {
     const app = await application({ emailFails: true });
     await publishedWithAlexUnavailable(app, true);
-    success(await app.request('admin.schedule.rerun'));
+    success(await publishProposal(app));
     app.setEmailFails(false);
     app.setNow('2026-10-04T12:06:00.000Z'); expect(await deliver(app)).toBe(2);
     expect(success(await app.request('admin.schedule.emails.read')).delivery).toEqual({ scheduleRevision: 2, sent: 2, pending: 0, failed: [] });
@@ -118,7 +120,7 @@ describe('schedule change emails', () => {
       app.db.prepare("UPDATE volunteers SET lifecycle_status='inactive' WHERE id IN ('volunteer-1','volunteer-2','volunteer-3')"),
       app.db.prepare("INSERT INTO scheduling_runs (id,input_revision,output_revision,status) VALUES ('bulk-run',0,1,'completed')"),
     ]);
-    const published = success(await app.request('admin.schedule.rerun'));
+    const published = success(await publishProposal(app));
     expect(new Set(published.assignments.map(row => row.volunteerId)).size).toBe(12);
     expect(changeEmails(app)).toHaveLength(10);
     expect(success(await app.request('admin.schedule.emails.read')).delivery).toMatchObject({ sent: 10, pending: 3, failed: [] });

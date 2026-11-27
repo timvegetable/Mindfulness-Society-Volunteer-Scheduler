@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { operations, isMutation } from '../../src/shared/api/operations';
 import type { Operation } from '../../src/shared/api/operations';
+import { proposeSchedule } from '../../src/shared/domain/schedule-proposal';
 import { applySql } from '../helpers/database';
+import { publishProposal } from '../helpers/schedule';
 import { createApplication, addPublishedFixture, success, interval, candidateInput } from '../helpers/application';
 import type { Application } from '../helpers/application';
 
@@ -18,7 +20,7 @@ const payloads: Record<Operation, unknown> = {
   'volunteer.availability.exception.create': { date: '2026-10-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: interval.timeZone },
   'volunteer.assignment.cancel': { assignmentId: 'assignment-1' },
   'volunteer.calendar.read': {}, 'volunteer.calendar.enable': {}, 'volunteer.calendar.reset': {}, 'volunteer.calendar.disable': {},
-  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': {}, 'admin.schedule.emails.read': {},
+  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': { schedulingInputRevision: 0, publishedRevision: 1, assignments: [{ sessionId: 'session-1', volunteerIds: ['volunteer-1'] }] }, 'admin.schedule.emails.read': {},
   'admin.import.whenIsGood.preview': {},
   'admin.import.whenIsGood.promote': {},
   'admin.import.sessions.preview': { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' },
@@ -247,7 +249,7 @@ describe('schedule publication and cancellation', () => {
     expect((await app.read()).assignments).toHaveLength(4);
   });
 
-  it('returns preview sessions and generated staffing from the same future instant', async () => {
+  it('returns sessions from the start of the week and proposes staffing only for those still upcoming at the same instant', async () => {
     const app = await application({ instant: '2026-10-04T12:00:00.000Z' });
     await app.db.batch([
       app.db.prepare("UPDATE sessions SET date='2026-10-04',start_time='07:59',end_time='08:30' WHERE id='session-1'"),
@@ -259,9 +261,9 @@ describe('schedule publication and cancellation', () => {
     ]);
 
     const preview = success(await app.request('admin.schedule.preview'));
-    expect(preview.sessions.map(session => session.id)).toEqual(['session-later-today', 'session-next-day']);
-    expect(preview.output.assignments.length).toBeGreaterThan(0);
-    expect(preview.output.assignments.every(row => ['session-later-today', 'session-next-day'].includes(row.sessionId))).toBe(true);
+    expect(preview.sessions.map(session => session.id)).toEqual(['session-1', 'session-boundary', 'session-later-today', 'session-next-day']);
+    expect(proposeSchedule(preview).assignments.length).toBeGreaterThan(0);
+    expect(proposeSchedule(preview).assignments.every(row => ['session-later-today', 'session-next-day'].includes(row.sessionId))).toBe(true);
   });
 
   it.each([
@@ -276,7 +278,7 @@ describe('schedule publication and cancellation', () => {
       ('spring-north','center','center-1','North','2027-01-04','10:00','11:00','America/New_York',1,'locked'),
       ('spring-south','center','center-2','South','2027-01-04','11:30','12:30','America/New_York',1,'locked')`).run();
     const preview = success(await app.request('admin.schedule.preview'));
-    expect(preview.output.assignments.filter(row => row.sessionId !== 'session-1')).toEqual([
+    expect(proposeSchedule(preview).assignments.filter(row => row.sessionId !== 'session-1')).toEqual([
       { sessionId: 'fall-north', volunteerId: 'volunteer-1' }, { sessionId: 'fall-south', volunteerId: fallSouth },
       { sessionId: 'spring-north', volunteerId: 'volunteer-1' }, { sessionId: 'spring-south', volunteerId: 'volunteer-2' },
     ]);
@@ -302,7 +304,7 @@ describe('schedule publication and cancellation', () => {
     expect(schedule.backups.map(row => row.id)).toEqual(['current-backup']);
     expect(success(await app.request('volunteer.dashboard', {}, 'volunteer')).assignments).toEqual([]);
     const preview = success(await app.request('admin.schedule.preview'));
-    expect(preview.output.assignments.find(row => row.sessionId === 'session-1')?.volunteerId).toBe('volunteer-2');
+    expect(proposeSchedule(preview).assignments.find(row => row.sessionId === 'session-1')?.volunteerId).toBe('volunteer-2');
     const insights = success(await app.request('admin.insights.read'));
     expect(insights.leftoverVolunteers.map(row => row.id)).toContain('volunteer-1');
     expect(insights.leftoverVolunteers.map(row => row.id)).not.toContain('volunteer-2');
@@ -331,11 +333,11 @@ describe('schedule publication and cancellation', () => {
     const app = await application(); const before = await app.read();
     const preview = success(await app.request('admin.schedule.preview'));
     expect(await app.read()).toEqual(before); expect(await app.db.prepare('SELECT COUNT(*) AS count FROM idempotency').first()).toEqual({ count: 0 });
-    const published = success(await app.request('admin.schedule.rerun'));
-    expect(published.assignments.map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }))).toEqual(preview.output.assignments);
-    expect(published.backups.map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position }))).toEqual(preview.output.backups);
+    const published = success(await publishProposal(app));
+    expect(published.assignments.map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }))).toEqual(proposeSchedule(preview).assignments);
+    expect(published.backups.map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position }))).toEqual(proposeSchedule(preview).backups);
     expect(published.stale).toBe(false); expect(published.schedulingInputRevision).toBe(0);
-    const rerun = success(await app.request('admin.schedule.rerun')); expect(rerun.run!.outputRevision).toBeGreaterThan(published.run!.outputRevision);
+    const rerun = success(await publishProposal(app)); expect(rerun.run!.outputRevision).toBeGreaterThan(published.run!.outputRevision);
     expect((await app.read()).schedulingRuns).toHaveLength(2);
     success(await app.request('volunteer.availability.exception.create', { date: '2026-10-05', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: interval.timeZone }, 'volunteer'));
     expect(success(await app.request('admin.schedule.read')).stale).toBe(true); expect(app.notifications).toHaveLength(1);
@@ -349,15 +351,15 @@ describe('schedule publication and cancellation', () => {
     ]);
 
     const preview = success(await app.request('admin.schedule.preview'));
-    const first = success(await app.request('admin.schedule.rerun'));
-    const second = success(await app.request('admin.schedule.rerun'));
+    const first = success(await publishProposal(app));
+    const second = success(await publishProposal(app));
     const rows = (assignments: typeof first.assignments) => assignments.map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
-    expect(preview.output.assignments).toEqual([
+    expect(proposeSchedule(preview).assignments).toEqual([
       { sessionId: 'session-1', volunteerId: 'volunteer-1' }, { sessionId: 'session-2', volunteerId: 'volunteer-2' },
       { sessionId: 'session-3', volunteerId: 'volunteer-3' }, { sessionId: 'session-4', volunteerId: 'volunteer-1' },
     ]);
-    expect(rows(first.assignments)).toEqual(preview.output.assignments);
-    expect(rows(second.assignments)).toEqual(preview.output.assignments);
+    expect(rows(first.assignments)).toEqual(proposeSchedule(preview).assignments);
+    expect(rows(second.assignments)).toEqual(proposeSchedule(preview).assignments);
     const dashboard = success(await app.request('volunteer.dashboard', {}, 'volunteer'));
     expect(dashboard.assignments.map(({ sessionId }) => sessionId).sort()).toEqual(['session-1', 'session-4']);
   });
@@ -702,7 +704,7 @@ describe('administrator volunteer record edits', () => {
   });
   it('removes a volunteer by marking them inactive, silently, keeping every row and past schedule output', async () => {
     const app = await application();
-    success(await app.request('admin.schedule.rerun')); const published = success(await app.request('admin.schedule.read'));
+    success(await publishProposal(app)); const published = success(await app.request('admin.schedule.read'));
     expect(published.assignments.some(row => row.volunteerId === 'volunteer-1')).toBe(true);
     const before = await app.read(); const notified = app.notifications.length;
     const removed = success(await app.request('admin.volunteer.remove', { volunteerId: 'volunteer-1' }));
@@ -721,11 +723,11 @@ describe('administrator volunteer record edits', () => {
   it('excludes a removed volunteer from the next schedule preview and publication', async () => {
     const app = await application();
     const first = success(await app.request('admin.schedule.preview'));
-    const removedId = first.output.assignments[0]!.volunteerId;
+    const removedId = proposeSchedule(first).assignments[0]!.volunteerId;
     success(await app.request('admin.volunteer.remove', { volunteerId: removedId }));
     const preview = success(await app.request('admin.schedule.preview'));
-    expect([...preview.output.assignments, ...preview.output.backups].some(row => row.volunteerId === removedId)).toBe(false);
-    const published = success(await app.request('admin.schedule.rerun'));
+    expect([...proposeSchedule(preview).assignments, ...proposeSchedule(preview).backups].some(row => row.volunteerId === removedId)).toBe(false);
+    const published = success(await publishProposal(app));
     expect([...published.assignments, ...published.backups].some(row => row.volunteerId === removedId)).toBe(false);
   });
   it('rejects removing an unknown or already inactive volunteer without writes', async () => {

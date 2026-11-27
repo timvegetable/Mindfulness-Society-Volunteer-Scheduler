@@ -2,7 +2,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { availabilityForSessions, eligibleVolunteer, instantMilliseconds } from './availability';
 import { applicationTimeZone } from './models';
 import type { ProposedAssignment, Session, Snapshot, Volunteer } from './models';
-import { currentAssignments, schedulableSessions } from './scheduler';
+import { currentAssignments, isSchedulable, schedulableSessions } from './scheduler';
 
 /** Sessions dated on or after this New York date follow the rules below; the deployment setting overrides it. */
 export const defaultCutoverDate = '2027-01-01';
@@ -40,8 +40,8 @@ export interface ScheduleModel {
   /** Published assignments of the current run on upcoming sessions, in canonical order. */
   readonly published: ReadonlyArray<ProposedAssignment>;
   /**
-   * Published assignments every proposal must keep: sessions after the cutover starting within the freeze
-   * window whose assignment still passes every hard rule, taken in canonical order.
+   * Published assignments every proposal must keep, taken in canonical order while they still pass every hard
+   * rule: every upcoming session before the cutover, and sessions after it starting within the freeze window.
    */
   readonly frozen: ReadonlyArray<ProposedAssignment>;
   /**
@@ -51,6 +51,8 @@ export interface ScheduleModel {
   readonly context: ReadonlyArray<ProposedAssignment>;
   /** Whether the session is dated on or after the cutover, where the new rules apply. */
   ruled(sessionId: string): boolean;
+  /** Whether the session is one the scheduler staffs that has already started at the run instant. */
+  hasStarted(sessionId: string): boolean;
   /** The Monday (New York) of the week the session starts in. */
   week(sessionId: string): string;
   /** The New York date the session starts on. */
@@ -66,6 +68,32 @@ export interface ScheduleModel {
    * Empty means the placement is allowed. `assignments` should not already contain the pair.
    */
   blockers(assignments: ReadonlyArray<ProposedAssignment>, sessionId: string, volunteerId: string): Array<Violation>;
+}
+
+/**
+ * Assignments placed one at a time, indexed so that checking the next one reads only the assignments of its own
+ * session and volunteer (the only ones a rule can involve), in the order they were placed.
+ */
+class PlacedAssignments {
+  private readonly all: Array<ProposedAssignment> = [];
+  private readonly bySession = new Map<string, Array<number>>();
+  private readonly byVolunteer = new Map<string, Array<number>>();
+  add(assignment: ProposedAssignment) {
+    const index = this.all.push(assignment) - 1;
+    for (const [map, key] of [[this.bySession, assignment.sessionId], [this.byVolunteer, assignment.volunteerId]] as const) {
+      const indexes = map.get(key);
+      if (indexes) {indexes.push(index);} else {map.set(key, [index]);}
+    }
+  }
+  around(sessionId: string, volunteerId: string): Array<ProposedAssignment> {
+    const sessions = this.bySession.get(sessionId) ?? [], volunteers = this.byVolunteer.get(volunteerId) ?? [];
+    const found: Array<ProposedAssignment> = [];
+    for (let s = 0, v = 0; s < sessions.length || v < volunteers.length;) {
+      const next = v >= volunteers.length || (s < sessions.length && sessions[s]! <= volunteers[v]!) ? sessions[s++]! : volunteers[v++]!;
+      if (found.length === 0 || found.at(-1) !== this.all[next]) {found.push(this.all[next]!);}
+    }
+    return found;
+  }
 }
 
 const assignmentKey = (assignment: ProposedAssignment) => `${assignment.sessionId}\0${assignment.volunteerId}`;
@@ -145,13 +173,17 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
   const published = canonicalOrder(order, runAssignments.filter(assignment => upcoming.has(assignment.sessionId)));
   const freezeEnd = now.add({ days: freezeDays }).epochMilliseconds;
   const frozen: Array<ProposedAssignment> = [];
+  const placedFrozen = new PlacedAssignments();
   for (const assignment of published) {
     const session = upcoming.get(assignment.sessionId)!;
-    if (ruled(session) && timing(session).start <= freezeEnd && !blockers(frozen, assignment.sessionId, assignment.volunteerId).length) {frozen.push(assignment);}
+    if ((!ruled(session) || timing(session).start <= freezeEnd) && !blockers(placedFrozen.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId).length) {
+      frozen.push(assignment); placedFrozen.add(assignment);
+    }
   }
   return {
     settings, sessions, published, frozen, context, order,
     ruled: (sessionId) => { const session = allSessions.get(sessionId); return !!session && ruled(session); },
+    hasStarted: (sessionId) => { const session = allSessions.get(sessionId); return !!session && isSchedulable(session) && timing(session).start <= now.epochMilliseconds; },
     week: (sessionId) => { const session = allSessions.get(sessionId); return session ? timing(session).week : ''; },
     day: (sessionId) => { const session = allSessions.get(sessionId); return session ? timing(session).day : ''; },
     rank: (volunteerId) => volunteers.get(volunteerId)?.readinessRank ?? null,
@@ -180,13 +212,14 @@ function canonicalOrder(order: ReadonlyMap<string, number>, assignments: Readonl
  * before it in canonical order, so a pairwise conflict is reported once, on the later assignment.
  */
 export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<ProposedAssignment>): Array<Violation> {
-  const placed: Array<ProposedAssignment> = [];
+  const placed = new PlacedAssignments();
+  const ordered = canonicalOrder(model.order, assignments);
   const found: Array<Violation> = [];
-  for (const assignment of canonicalOrder(model.order, assignments)) {
-    found.push(...model.blockers(placed, assignment.sessionId, assignment.volunteerId));
-    placed.push(assignment);
+  for (const assignment of ordered) {
+    found.push(...model.blockers(placed.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId));
+    placed.add(assignment);
   }
-  const kept = new Set(placed.map(assignmentKey));
+  const kept = new Set(ordered.map(assignmentKey));
   for (const assignment of model.frozen) {
     if (!kept.has(assignmentKey(assignment))) {found.push({ rule: 'frozen-dropped', ...assignment });}
   }

@@ -28,7 +28,7 @@ export const tables: ReadonlyArray<Table> = [
   table('availabilityExceptions', 'availability_exceptions', 'id volunteer_id date kind start_time end_time time_zone reason updated_at', { schedulingInput: true }),
   table('candidateSchedules', 'candidate_schedules', 'id center_id weekday start_time end_time time_zone requested_staff_count status created_by created_at updated_at'),
   table('sessions', 'sessions', 'id kind center_id title date start_time end_time time_zone required_staff_count status source_candidate_id created_at updated_at', { schedulingInput: true }),
-  table('schedulingRuns', 'scheduling_runs', 'id input_revision output_revision status started_at completed_at assignment_ids backup_ids shortfalls diagnostic', { json: ['assignment_ids', 'backup_ids', 'shortfalls'] }),
+  table('schedulingRuns', 'scheduling_runs', 'id input_revision output_revision status started_at completed_at assignment_ids backup_ids shortfalls diagnostic published_by', { json: ['assignment_ids', 'backup_ids', 'shortfalls'] }),
   table('assignments', 'assignments', 'id session_id volunteer_id schedule_revision status created_at cancelled_at cancellation_reason'),
   table('backups', 'backups', 'id session_id volunteer_id schedule_revision position status'),
   table('imports', 'imports', 'id source content_hash status started_at completed_at actor_id result_id participant_count matched_count unmatched staged_availability diagnostic promoted_at promoted_by', { json: ['unmatched', 'staged_availability'] }),

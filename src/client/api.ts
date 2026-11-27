@@ -4,7 +4,7 @@ import type { PayloadOf, ResultOf } from '../shared/api/schemas';
 import { isMutation } from '../shared/api/operations';
 import type { Operation } from '../shared/api/operations';
 export class ApiError extends Error {
-  constructor(readonly code: string, message: string) { super(message); this.name = 'ApiError'; }
+  constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); this.name = 'ApiError'; }
 }
 /** A failed transport keeps the same intent key; successful mutations consume it. */
 export class ApiClient {
@@ -76,7 +76,7 @@ export class ApiClient {
         this.readTicket = undefined;
         return this.perform(operation, payload, revision, true);
       }
-      throw new ApiError(failure.error.code, failure.error.message);
+      throw new ApiError(failure.error.code, failure.error.message, details);
     }
     if (!response.ok || typeof envelope !== 'object' || envelope === null || !('ok' in envelope) || envelope.ok !== true || !('data' in envelope)) {throw new ApiError('INVALID_RESPONSE', 'The server returned an unexpected response. Please reload.');}
     const data = Schema.decodeUnknownSync(resultSchemas[operation])(envelope.data) as ResultOf<O>;

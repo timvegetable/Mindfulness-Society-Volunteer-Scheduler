@@ -8,6 +8,7 @@ import type { Bindings } from '../../src/worker/runtime/live';
 import { MAX_IMPORT_BYTES } from '../../src/worker/services/WhenIsGoodClient';
 import { addPublishedFixture, createApplication, success } from '../helpers/application';
 import type { Application } from '../helpers/application';
+import { publishProposal } from '../helpers/schedule';
 
 const apps: Array<Application> = [];
 afterEach(async () => { vi.unstubAllGlobals(); await Promise.all(apps.splice(0).map(app => app.dispose())); });
@@ -84,7 +85,7 @@ describe('actual Worker scheduled boundary with synthetic external services and 
     const { app, env, event, run } = await runtime({ emailFails: true });
     await addPublishedFixture(app);
     await app.db.prepare("INSERT INTO availability_exceptions (id,volunteer_id,date,kind,start_time,end_time,time_zone) VALUES ('alex-away','volunteer-1','2026-10-05','unavailable','10:00','11:00','America/New_York')").run();
-    success(await app.request('admin.schedule.rerun'));
+    success(await publishProposal(app));
     const sent: Array<{ to: Array<string>; subject: string }> = [];
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       if (url === 'https://api.resend.com/emails') { sent.push(JSON.parse(String(init?.body)) as { to: Array<string>; subject: string }); return new Response('{}'); }

@@ -2,7 +2,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { describe, expect, it } from 'vitest';
 import { checkSchedule, compareScores, scheduleModel, scoreLevels, scoreSchedule } from '../../src/shared/domain/schedule-rules';
 import type { RuleSettings } from '../../src/shared/domain/schedule-rules';
-import { generateSchedule } from '../../src/shared/domain/scheduler';
+import { deriveSchedule, generateSchedule, selectBackup } from '../../src/shared/domain/scheduler';
 import { emptySnapshot } from '../../src/shared/domain/models';
 import type { ProposedAssignment, Session, Snapshot, Volunteer, Weekday } from '../../src/shared/domain/models';
 
@@ -141,9 +141,28 @@ describe('14-day freeze of published assignments', () => {
   it('lets a published assignment move when the session starts more than 14 days after the run', () => {
     expect(violations(frozenInput(), [pair('s1', 'b')], { now: '2026-12-21T14:59:00Z', cutoverDate })).toEqual([]);
   });
-  it('does not freeze sessions before the cutover', () => {
+  it('keeps a published assignment before the cutover however far away the session is', () => {
     const early = publish(snapshot([volunteer('a'), volunteer('b')], [session('s1', '10:00', '11:00', { date: '2026-12-28' })]), [pair('s1', 'a')]);
-    expect(violations(early, [pair('s1', 'b')], atBoundary)).toEqual([]);
+    expect(scheduleModel(early, settings).frozen).toEqual([pair('s1', 'a')]);
+    expect(violations(early, [pair('s1', 'b')])).toEqual([['frozen-dropped', 's1', 'a']]);
+    expect(violations(early, [pair('s1', 'a')])).toEqual([]);
+  });
+  it('drops a kept pre-cutover assignment only when it is no longer valid', () => {
+    const early = () => publish(snapshot([volunteer('a'), volunteer('b')], [session('s1', '10:00', '11:00', { date: '2026-12-28' })]), [pair('s1', 'a')]);
+    const unavailable = early();
+    unavailable.availabilityExceptions = [{ id: 'away', volunteerId: 'a', date: '2026-12-28', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: zone }];
+    const ineligible = early();
+    ineligible.volunteers[0]!.interviewStatus = 'incomplete';
+    const cancelled = early();
+    cancelled.sessions[0]!.status = 'cancelled';
+    const changed = early();
+    changed.sessions[0]!.start = '07:00';
+    changed.sessions[0]!.end = '07:30';
+    changed.availabilityExceptions = [{ id: 'b-early', volunteerId: 'b', date: '2026-12-28', kind: 'available', start: '07:00', end: '07:30', timeZone: zone }];
+    for (const input of [unavailable, ineligible, cancelled, changed]) {
+      expect(scheduleModel(input, settings).frozen).toEqual([]);
+    }
+    expect(violations(unavailable, [pair('s1', 'b')])).toEqual([]);
   });
   it('drops a frozen assignment that a rule now makes impossible, so the position can be refilled', () => {
     const unavailable = frozenInput();
@@ -264,6 +283,12 @@ describe('seed allocator after the cutover', () => {
     const frozen = publish(snapshot([volunteer('a', 2), volunteer('b', 1)], days), [pair('d0', 'a'), pair('d1', 'a')]);
     expect(seedPairs(frozen, { now: '2026-12-28T12:00:00Z', cutoverDate })).toEqual(['d0:a', 'd1:a', 'd2:b', 'd3:b']);
   });
+  it('only fills open positions before the cutover and keeps what was published, whatever the rank', () => {
+    const input = publish(snapshot([volunteer('a', 1), volunteer('b', 2), volunteer('c', 1)], [session('two', '10:00', '11:00', { date: '2026-12-28', requiredStaffCount: 2 })]), [pair('two', 'b')]);
+    expect(seedPairs(input)).toEqual(['two:b', 'two:a']);
+    input.volunteers[1]!.lifecycleStatus = 'inactive';
+    expect(seedPairs(input)).toEqual(['two:a', 'two:c']);
+  });
   it('keeps frozen assignments and fills open positions inside the window', () => {
     const input = publish(snapshot([volunteer('a', 1), volunteer('b', 2), volunteer('c', 1)], [session('two', '10:00', '11:00', { requiredStaffCount: 2 })]), [pair('two', 'b')]);
     expect(seedPairs(input, { now: '2026-12-28T12:00:00Z', cutoverDate })).toEqual(['two:b', 'two:a']);
@@ -295,5 +320,76 @@ describe('determinism of rules and scores', () => {
     expect(checkSchedule(scheduleModel(structuredClone(input), at), proposal)).toEqual(first);
     expect(checkSchedule(scheduleModel(reordered, at), [...proposal].reverse())).toEqual(first);
     expect(scoreSchedule(scheduleModel(reordered, at), [...proposal].reverse())).toEqual(scoreSchedule(scheduleModel(input, at), proposal));
+  });
+});
+
+// Monday–Thursday of one week after the cutover, all at the same center.
+const week = [on('2027-01-04', 'mon'), on('2027-01-05', 'tue'), on('2027-01-06', 'wed'), on('2027-01-07', 'thu')];
+const derive = (input: Snapshot, assignments: Array<ProposedAssignment>, at = settings) => deriveSchedule(input, scheduleModel(input, at), assignments);
+const backupIds = (input: Snapshot, assignments: Array<ProposedAssignment>, sessionId: string) =>
+  derive(input, assignments).backups.filter(backup => backup.sessionId === sessionId).map(backup => backup.volunteerId);
+const cancelled = (volunteers: Array<Volunteer>, backups: Array<string>, assigned: Array<ProposedAssignment>, extra: Array<Session> = []) => {
+  const input = publish(snapshot(volunteers, [...week, ...extra]), assigned);
+  input.backups = backups.map((id, index) => ({ id: `backup-${id}`, sessionId: 'wed', volunteerId: id, scheduleRevision: 1, position: index + 1, status: 'available' }));
+  return input;
+};
+const promote = (input: Snapshot) => selectBackup(input, week[2]!, settings);
+
+describe('backups and shortfalls derived from accepted assignments', () => {
+
+  it('keeps volunteers already at 2 sessions that week on the list, after everyone under the limit', () => {
+    const input = snapshot([volunteer('busy', 1), volunteer('fresh', 2), volunteer('rookie', 3), volunteer('owner', 1)], week);
+    const assignments = [...assign('busy', 'mon', 'tue'), pair('wed', 'owner')];
+    expect(backupIds(input, assignments, 'wed')).toEqual(['fresh', 'rookie', 'busy']);
+  });
+  it('leaves out volunteers at the weekly ceiling and those blocked by a travel buffer', () => {
+    const input = snapshot([volunteer('full'), volunteer('far'), volunteer('ok'), volunteer('owner')],
+      [...week, session('elsewhere', '08:30', '09:30', { date: '2027-01-06', centerId: 'c2' })]);
+    const assignments = [...assign('full', 'mon', 'tue', 'thu'), pair('elsewhere', 'far'), pair('wed', 'owner')];
+    expect(backupIds(input, assignments, 'wed')).toEqual(['ok']);
+  });
+  it('orders backups before the cutover as before, with no weekly limit', () => {
+    const early = ['2026-12-21', '2026-12-22', '2026-12-23'].map((date, index) => on(date, `early${index}`));
+    const input = snapshot([volunteer('busy', 1), volunteer('fresh', 2), volunteer('owner', 1)], early);
+    expect(backupIds(input, [...assign('busy', 'early0', 'early1'), pair('early2', 'owner')], 'early2')).toEqual(['busy', 'fresh']);
+  });
+  it('derives shortfalls from the accepted assignments only', () => {
+    const input = snapshot([volunteer('a'), volunteer('b')], [session('two', '10:00', '11:00', { requiredStaffCount: 2 }), session('one', '12:00', '13:00'), session('none', '14:00', '15:00', { requiredStaffCount: 0 })]);
+    expect(derive(input, [pair('two', 'a')]).shortfalls).toEqual([
+      { sessionId: 'two', required: 2, assigned: 1, missing: 1 }, { sessionId: 'one', required: 1, assigned: 0, missing: 1 }]);
+    expect(derive(input, [pair('two', 'a'), pair('two', 'b'), pair('one', 'a')]).shortfalls).toEqual([]);
+  });
+  describe('promotion after a cancellation', () => {
+    it('promotes someone under the limit ahead of an earlier-listed volunteer at the limit', () => {
+      const input = cancelled([volunteer('busy'), volunteer('fresh'), volunteer('owner')], ['busy', 'fresh'], assign('busy', 'mon', 'tue'));
+      const choice = promote(input);
+      expect(choice.selected?.volunteerId).toBe('fresh');
+      expect(choice.remaining.map(backup => [backup.volunteerId, backup.position])).toEqual([['busy', 1]]);
+    });
+    it('promotes a volunteer at 2 sessions only when no eligible backup under the limit remains', () => {
+      const input = cancelled([volunteer('busy'), volunteer('fresh')], ['busy', 'fresh'], assign('busy', 'mon', 'tue'));
+      input.availabilityExceptions = [{ id: 'away', volunteerId: 'fresh', date: '2027-01-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: zone }];
+      const choice = promote(input);
+      expect(choice.selected?.volunteerId).toBe('busy');
+      expect(choice.skipped.map(backup => backup.volunteerId)).toEqual([]);
+      expect(choice.remaining.map(backup => backup.volunteerId)).toEqual(['fresh']);
+    });
+    it('never promotes past the weekly ceiling of 3', () => {
+      const input = cancelled([volunteer('full'), volunteer('ok')], ['full', 'ok'], assign('full', 'mon', 'tue', 'thu'));
+      expect(promote(input).selected?.volunteerId).toBe('ok');
+      input.availabilityExceptions = [{ id: 'away', volunteerId: 'ok', date: '2027-01-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: zone }];
+      const choice = promote(input);
+      expect(choice.selected).toBeNull();
+      expect(choice.skipped.map(backup => backup.volunteerId)).toEqual(['full', 'ok']);
+    });
+    it('still refuses a backup that a travel buffer or rank-3 pair now blocks', () => {
+      const wednesday = on('2027-01-06', 'wed', { requiredStaffCount: 2 });
+      const input = publish(snapshot([volunteer('far'), volunteer('three', 3), volunteer('mate', 3)],
+        [wednesday, session('near', '08:30', '09:30', { date: '2027-01-06', centerId: 'c2' })]), [pair('near', 'far'), pair('wed', 'mate')]);
+      input.backups = ['far', 'three'].map((id, index) => ({ id: `backup-${id}`, sessionId: 'wed', volunteerId: id, scheduleRevision: 1, position: index + 1, status: 'available' }));
+      const choice = selectBackup(input, wednesday, settings);
+      expect(choice.selected).toBeNull();
+      expect(choice.skipped.map(backup => backup.volunteerId)).toEqual(['far', 'three']);
+    });
   });
 });

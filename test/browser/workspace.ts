@@ -2,7 +2,7 @@ import '../../src/client/style.css';
 import { Schema } from 'effect';
 import { payloadSchemas } from '../../src/shared/api/schemas';
 import { startClient } from '../../src/client/app';
-import { sessionsStartingAfter } from '../../src/shared/domain/availability';
+import { sessionsStartingAfter, weekdayOf } from '../../src/shared/domain/availability';
 import { planSessionCsv } from '../../src/shared/imports/sessionsCsv';
 import { sessionCenters } from '../../src/shared/domain/session-label';
 import type { ResultOf } from '../../src/shared/api/schemas';
@@ -190,15 +190,18 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = schedule; break;
     }
     case 'admin.schedule.preview': {
-      const previewSessions = futureCutoff
-        ? sessionsStartingAfter(allSessions, Date.now()).filter(session => session.status !== 'cancelled')
-        : schedule.sessions.filter(session => session.status !== 'cancelled');
+      // The browser computes the proposal. These inputs make its seed allocation reproduce the synthetic published staffing:
+      // only the volunteers involved are available, and only on the weekdays of the staffed sessions.
+      const previewSessions = (futureCutoff ? sessionsStartingAfter(allSessions, Date.now()) : schedule.sessions).filter(session => session.status !== 'cancelled');
       const previewSessionIds = new Set(previewSessions.map(session => session.id));
-      data = { ...revisions, sessions: previewSessions, output: {
-        assignments: scheduleAssignments.filter(assignment => previewSessionIds.has(assignment.sessionId)).map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })),
-        backups: scheduleBackups.filter(backup => previewSessionIds.has(backup.sessionId)).map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position })),
-        shortfalls: [],
-      } };
+      const published = scheduleAssignments.filter(assignment => previewSessionIds.has(assignment.sessionId)).map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
+      const assigned = new Set(published.map(assignment => assignment.volunteerId));
+      const involved = new Set([...assigned, ...scheduleBackups.filter(backup => previewSessionIds.has(backup.sessionId)).map(backup => backup.volunteerId)]);
+      const weekdays = new Set(previewSessions.filter(session => published.some(assignment => assignment.sessionId === session.id)).map(session => weekdayOf(session.date)));
+      const people = volunteers.filter(volunteer => involved.has(volunteer.id)).map(volunteer => ({ ...volunteer, readinessRank: assigned.has(volunteer.id) ? 1 : 2 }));
+      data = { ...revisions, now: futureCutoff ? new Date().toISOString() : '2026-09-01T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: published.length ? 1 : 0,
+        sessions: previewSessions, volunteers: people, availabilityExceptions: [], published,
+        recurringAvailability: people.flatMap(volunteer => [...weekdays].map(weekday => ({ id: `${volunteer.id}-${weekday}`, volunteerId: volunteer.id, weekday, start: '00:00', end: '23:59', timeZone: 'America/New_York' }))) };
       break;
     }
     case 'admin.import.sessions.preview': {
@@ -214,6 +217,12 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = { ...revisions, sessions, skipped: plan.skipped, centers: sessionCenters(sessions, [center]) }; break;
     }
     case 'admin.schedule.emails.read': data = { ...revisions, delivery: null }; break;
+    case 'admin.schedule.rerun': {
+      // Only reachable with ?reject-publish: the synthetic server rejects the reviewed schedule for breaking two hard rules.
+      const [first, second] = schedule.sessions;
+      return Response.json({ ok: false, error: { code: 'CONFLICT', message: 'The schedule breaks 2 scheduling rules. Review the list, then preview the schedule again.',
+        details: { violations: [{ rule: 'weekly-ceiling', sessionId: first!.id, volunteerId: volunteers[0]!.id }, { rule: 'overlap', sessionId: second!.id, volunteerId: volunteers[1]!.id, otherSessionId: first!.id }], total: 2 } } });
+    }
     case 'admin.insights.read': data = insights; break;
     case 'center.candidate.read': data = candidates; break;
     case 'admin.volunteer.read': data = { ...revisions, volunteers: roster, ...historyPage(null) }; break;
@@ -314,4 +323,4 @@ window.google = { accounts: { id: {
   initialize({ callback }) { queueMicrotask(() => callback({ credential: 'synthetic-only' })); },
   renderButton() {}, disableAutoSelect() {},
 } } };
-await startClient({ fetch: fixtureFetch, confirm: message => message.startsWith('Remove '), prompt: () => null });
+await startClient({ fetch: fixtureFetch, confirm: message => message.startsWith('Remove ') || (query.has('reject-publish') && message.startsWith('Publish this reviewed schedule')), prompt: () => null });
