@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { groupAssignments, proposeSchedule } from '../../src/shared/domain/schedule-proposal';
+import { groupAssignments, proposeSchedule, publicationRequest } from '../../src/shared/domain/schedule-proposal';
 import { searchBudget } from '../../src/shared/domain/schedule-search';
 import { createApplication, interval, success } from '../helpers/application';
 import type { Application } from '../helpers/application';
@@ -82,7 +82,7 @@ describe('publishing the schedule the administrator reviewed', () => {
       const preview = success(await app.request('admin.schedule.preview'));
       success(await app.request('volunteer.availability.exception.create', { date: '2026-10-05', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: interval.timeZone }, 'volunteer'));
       const before = await app.read();
-      const result = await app.request('admin.schedule.rerun', { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: 0, assignments: groupAssignments(proposeSchedule(preview).assignments) });
+      const result = await app.request('admin.schedule.rerun', { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: 0, cutoverDate: preview.cutoverDate, assignments: groupAssignments(proposeSchedule(preview).assignments) });
       expect(result).toMatchObject({ ok: false, error: { code: 'STALE_REVISION', message: expect.stringContaining('Preview the schedule again') } });
       expect(await app.read()).toEqual(before);
     });
@@ -91,9 +91,21 @@ describe('publishing the schedule the administrator reviewed', () => {
       const preview = success(await app.request('admin.schedule.preview'));
       success(await publishProposal(app, { actor: 'multi' }));
       const before = await app.read();
-      expect(await app.request('admin.schedule.rerun', { schedulingInputRevision: 0, publishedRevision: preview.publishedRevision, assignments: groupAssignments(proposeSchedule(preview).assignments) }))
+      expect(await app.request('admin.schedule.rerun', { schedulingInputRevision: 0, publishedRevision: preview.publishedRevision, cutoverDate: preview.cutoverDate, assignments: groupAssignments(proposeSchedule(preview).assignments) }))
         .toMatchObject({ ok: false, error: { code: 'STALE_REVISION' } });
       expect(await app.read()).toEqual(before);
+    });
+    it('rejects the request when the cutover date changed since the preview, saving nothing', async () => {
+      const app = await application();
+      const preview = success(await app.request('admin.schedule.preview'));
+      const request = publicationRequest(preview, proposeSchedule(preview).assignments);
+      app.setConfig({ scheduleCutoverDate: '2099-01-01' });
+      const before = await app.read();
+      expect(await app.request('admin.schedule.rerun', request))
+        .toMatchObject({ ok: false, error: { code: 'STALE_REVISION', message: expect.stringContaining('Preview the schedule again') } });
+      expect(await app.read()).toEqual(before);
+      app.setConfig({ scheduleCutoverDate: preview.cutoverDate });
+      expect((await app.request('admin.schedule.rerun', request)).ok).toBe(true);
     });
     it('does not mind changes that are not scheduling inputs', async () => {
       const app = await application();

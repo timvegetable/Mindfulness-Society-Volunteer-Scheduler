@@ -47,12 +47,16 @@ export function publishAssignments(ctx: HandlerContext, proposed: ReadonlyArray<
   });
 }
 
-/** Publishes the schedule an administrator reviewed, provided nothing it was computed from has changed since. */
+/** Publishes the schedule an administrator reviewed, provided nothing it was computed from, including the cutover date, has changed since. */
 export function publishSchedule(ctx: HandlerContext, input: PayloadOf<'admin.schedule.rerun'>) {
   return Effect.gen(function* () {
     if (!('assignments' in input)) {return yield* fail('INVALID_REQUEST', 'This page is out of date. Refresh the page, then preview the schedule again.');}
     if (changedSincePreview(ctx, input)) {
       return yield* fail('STALE_REVISION', 'Sessions, volunteers, availability or the published schedule changed since you previewed. Preview the schedule again.');
+    }
+    // The cutover decides which rules apply, so a proposal made under another date was not made under today's rules.
+    if (input.cutoverDate !== ctx.config.scheduleCutoverDate) {
+      return yield* fail('STALE_REVISION', 'The scheduling rules changed since you previewed. Preview the schedule again.');
     }
     return yield* publishAssignments(ctx, flattenAssignments(input.assignments));
   });

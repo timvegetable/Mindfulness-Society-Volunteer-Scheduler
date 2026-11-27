@@ -162,7 +162,7 @@ export function restoreProposal(snapshot: Snapshot, settings: RuleSettings, revi
   };
 }
 
-/** The request that publishes `assignments` as proposed from `preview`, which fences it on what the preview read. */
-export function publicationRequest(preview: { schedulingInputRevision: number; publishedRevision: number }, assignments: ReadonlyArray<ProposedAssignment>) {
-  return { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, assignments: groupAssignments(assignments) };
+/** The request that publishes `assignments` as proposed from `preview`, which fences it on what the preview read, including the cutover date it used. */
+export function publicationRequest(preview: { schedulingInputRevision: number; publishedRevision: number; cutoverDate: string }, assignments: ReadonlyArray<ProposedAssignment>) {
+  return { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, cutoverDate: preview.cutoverDate, assignments: groupAssignments(assignments) };
 }

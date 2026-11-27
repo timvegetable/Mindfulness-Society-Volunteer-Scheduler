@@ -73,7 +73,7 @@ export const SessionCsvErrorSchema = object({ row: Schema.NullOr(revision), mess
 export const ScheduleRevisionCursorSchema = object({ outputRevision: revision, id: text });
 const reviewedAssignments = object({ sessionId: text, volunteerIds: Schema.Array(text) });
 /** What an administrator reviewed: the revisions the preview was computed from and the assignments it proposed. */
-const reviewedSchedule = object({ schedulingInputRevision: revision, publishedRevision: revision, assignments: Schema.Array(reviewedAssignments) });
+const reviewedSchedule = object({ schedulingInputRevision: revision, publishedRevision: revision, cutoverDate: date, assignments: Schema.Array(reviewedAssignments) });
 const empty = object({}).check(Schema.makeFilter((value) => typeof value === 'object' && value !== null && !Array.isArray(value) && Reflect.ownKeys(value).length === 0));
 const candidateUpdate = object({ candidateId: Schema.optionalKey(text), centerId: Schema.optionalKey(text), weekday: Schema.optionalKey(workday), start: Schema.optionalKey(time), end: Schema.optionalKey(time), timeZone: Schema.optionalKey(zone), requestedStaffCount: Schema.optionalKey(count), status: Schema.optionalKey(Schema.Literal('cancelled')) }).check(Schema.makeFilter((value) => {
   if (!value.candidateId && (!value.centerId || !value.weekday || !value.start || !value.end || !value.timeZone || value.status)) {return false;}
