@@ -63,6 +63,18 @@ describe('scheduling inputs and the browser proposal', () => {
     expect(inputs.availabilityExceptions.map(row => row.id)).toEqual(['this-week', 'later']);
     expect(inputs.published).toEqual([pair('mon', 'a'), pair('tue', 'a'), pair('wed', 'b'), pair('thu', 'gone')]);
   });
+  it('keeps sessions already worked this week in the inputs after a midweek republish stored only upcoming ones', () => {
+    const days = ['2027-01-04', '2027-01-05', '2027-01-07', '2027-01-08'].map((date, index) => session(`d${index}`, date));
+    const input = snapshot([volunteer('a'), volunteer('b')], days);
+    input.schedulingRuns = [1, 2].map(revision => ({ id: `run-${revision}`, inputRevision: 0, outputRevision: revision, status: 'completed' as const, assignmentIds: [], backupIds: [], shortfalls: [] }));
+    input.assignments = [['d0', 'a', 1], ['d1', 'a', 1], ['d2', 'a', 2], ['d3', 'b', 2]].map(([sessionId, volunteerId, scheduleRevision], index) =>
+      ({ id: `row-${index}`, sessionId: sessionId as string, volunteerId: volunteerId as string, scheduleRevision: scheduleRevision as number, status: 'assigned' as const }));
+    const inputs = schedulingInputs(input, midweek);
+    expect(inputs.published).toEqual([pair('d2', 'a'), pair('d3', 'b'), pair('d0', 'a'), pair('d1', 'a')]);
+    // The browser's proposal for the open session must not give 'a' a fourth session this week.
+    const open = proposeSchedule({ ...inputs, published: inputs.published.filter(row => row.sessionId !== 'd3') }, 0);
+    expect(open.assignments).not.toContainEqual(pair('d3', 'a'));
+  });
   it('has no published revision before the first publication', () => {
     const inputs = schedulingInputs(snapshot([volunteer('a')], [session('mon', '2027-01-11')]), midweek);
     expect(inputs).toMatchObject({ publishedRevision: 0, published: [] });

@@ -1,17 +1,18 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { eligibleVolunteer } from './availability';
+import { eligibleVolunteer, instantMilliseconds } from './availability';
 import { applicationTimeZone, emptySnapshot } from './models';
 import type { AvailabilityException, ProposedAssignment, RecurringInterval, ScheduleOutput, Session, Snapshot, Volunteer } from './models';
 import { admitAssignments, checkSchedule, scheduleModel } from './schedule-rules';
 import type { RuleName, RuleSettings, Violation } from './schedule-rules';
-import { currentAssignments, currentRun, deriveSchedule, generateSchedule } from './scheduler';
+import { currentAssignments, currentRun, deriveSchedule, generateSchedule, workedAssignments } from './scheduler';
 import { optimizeSchedule, searchBudget } from './schedule-search';
 import type { SearchReport } from './schedule-search';
 
 /**
  * Everything the administrator's browser needs to propose a schedule: the sessions from the start of the current
  * New York week (earlier ones cannot affect a proposal), eligible volunteers with their availability, and the
- * assignments of the current published schedule. `now` and `cutoverDate` are the server's, so every browser
+ * assignments of the current published schedule, plus those of sessions already worked this week that an earlier
+ * revision staffed. `now` and `cutoverDate` are the server's, so every browser
  * evaluates the same rules at the same instant.
  */
 export interface SchedulingInputs extends RuleSettings {
@@ -22,6 +23,14 @@ export interface SchedulingInputs extends RuleSettings {
   recurringAvailability: ReadonlyArray<RecurringInterval>;
   availabilityExceptions: ReadonlyArray<AvailabilityException>;
   published: ReadonlyArray<ProposedAssignment>;
+}
+
+/** Assignments of sessions that started this week and that the current revision no longer holds, so the browser still counts them. */
+function workedEarlier(snapshot: Snapshot, sessions: ReadonlyArray<Session>, now: string): Array<ProposedAssignment> {
+  const instant = Temporal.Instant.from(now).epochMilliseconds;
+  const current = new Set(currentAssignments(snapshot).map(row => row.sessionId));
+  const started = new Set(sessions.flatMap(session => !current.has(session.id) && instantMilliseconds(session.date, session.start, session.timeZone) <= instant ? [session.id] : []));
+  return workedAssignments(snapshot, started);
 }
 
 export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): SchedulingInputs {
@@ -37,8 +46,8 @@ export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): Sc
     sessions, volunteers,
     recurringAvailability: snapshot.recurringAvailability.filter(row => volunteerIds.has(row.volunteerId)),
     availabilityExceptions: snapshot.availabilityExceptions.filter(row => volunteerIds.has(row.volunteerId) && row.date >= weekStart),
-    published: currentAssignments(snapshot).filter(row => row.status === 'assigned' && sessionIds.has(row.sessionId))
-      .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })),
+    published: [...currentAssignments(snapshot).filter(row => row.status === 'assigned' && sessionIds.has(row.sessionId))
+      .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })), ...workedEarlier(snapshot, sessions, settings.now)],
   };
 }
 

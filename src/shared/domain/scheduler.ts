@@ -14,6 +14,19 @@ export function currentAssignments<Row extends Pick<Assignment, 'scheduleRevisio
   const run = currentRun(snapshot);
   return run ? snapshot.assignments.filter((assignment) => assignment.scheduleRevision === run.outputRevision) : [];
 }
+/**
+ * The assignments actually worked in `sessionIds`: those of the latest revision that staffed each session. A
+ * revision stores only the sessions that were upcoming when it was published, so once a session has started it
+ * survives only in the revision published before it began, whichever revision is current.
+ */
+export function workedAssignments(snapshot: Pick<Snapshot, 'assignments'>, sessionIds: ReadonlySet<string>): Array<ProposedAssignment> {
+  const latest = new Map<string, number>();
+  for (const assignment of snapshot.assignments) {
+    if (sessionIds.has(assignment.sessionId)) {latest.set(assignment.sessionId, Math.max(latest.get(assignment.sessionId) ?? 0, assignment.scheduleRevision));}
+  }
+  return snapshot.assignments.filter(assignment => assignment.status === 'assigned' && latest.get(assignment.sessionId) === assignment.scheduleRevision)
+    .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
+}
 export function currentBackups(snapshot: Pick<Snapshot, 'schedulingRuns' | 'backups'>): Array<Backup> {
   const run = currentRun(snapshot);
   return run ? snapshot.backups.filter((backup) => backup.scheduleRevision === run.outputRevision) : [];

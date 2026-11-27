@@ -2,7 +2,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { availabilityForSessions, eligibleVolunteer, instantMilliseconds } from './availability';
 import { applicationTimeZone } from './models';
 import type { ProposedAssignment, Session, Snapshot, Volunteer } from './models';
-import { currentAssignments, isSchedulable, schedulableSessions } from './scheduler';
+import { currentAssignments, isSchedulable, schedulableSessions, workedAssignments } from './scheduler';
 
 /** Sessions dated on or after this New York date follow the rules below; the deployment setting overrides it. */
 export const defaultCutoverDate = '2027-01-01';
@@ -45,8 +45,8 @@ export interface ScheduleModel {
    */
   readonly frozen: ReadonlyArray<ProposedAssignment>;
   /**
-   * Published assignments on sessions after the cutover that already started in the run's week. They are not
-   * part of a proposal but count toward weekly loads, overlaps and travel buffers.
+   * Assignments worked on sessions after the cutover that already started in the run's week, from whichever
+   * revision staffed them. They are not part of a proposal but count toward weekly loads, overlaps and travel buffers.
    */
   readonly context: ReadonlyArray<ProposedAssignment>;
   /** Whether the session is dated on or after the cutover, where the new rules apply. */
@@ -122,10 +122,9 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
   const thisWeek = today.subtract({ days: today.dayOfWeek - 1 }).toString();
   const runAssignments = currentAssignments(snapshot).filter(assignment => assignment.status === 'assigned')
     .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
-  const context = runAssignments.filter(assignment => {
-    const session = allSessions.get(assignment.sessionId);
-    return !!session && session.status !== 'cancelled' && ruled(session) && timing(session).start <= now.epochMilliseconds && timing(session).week === thisWeek;
-  });
+  const workedSessions = new Set(snapshot.sessions.filter(session => session.status !== 'cancelled' && ruled(session)
+    && timing(session).start <= now.epochMilliseconds && timing(session).week === thisWeek).map(session => session.id));
+  const context = workedAssignments(snapshot, workedSessions);
   const weekLoad = (assignments: ReadonlyArray<ProposedAssignment>, volunteerId: string, session: Session) => {
     const week = timing(session).week;
     const counted = new Set<string>();

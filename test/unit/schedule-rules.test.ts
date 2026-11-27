@@ -198,6 +198,23 @@ describe('14-day freeze of published assignments', () => {
     expect(violations(started, [pair('d2', 'a'), pair('d3', 'a')], midweek)).toEqual([['weekly-ceiling', 'd3', 'a']]);
     expect(violations(started, [pair('other-center', 'a')], midweek)).toEqual([['travel-buffer', 'other-center', 'a']]);
   });
+  it('counts sessions already worked this week that only an earlier revision staffed', () => {
+    const days = ['2027-01-04', '2027-01-05', '2027-01-07', '2027-01-08'].map((date, index) => session(`d${index}`, '10:00', '11:00', { date }));
+    const input = snapshot([volunteer('a')], days);
+    // Revision 1 staffed Monday and Tuesday; the midweek republish (revision 2) stored only the upcoming Thursday.
+    input.schedulingRuns = [1, 2].map(revision => ({ id: `run-${revision}`, inputRevision: 0, outputRevision: revision, status: 'completed' as const, assignmentIds: [], backupIds: [], shortfalls: [] }));
+    input.assignments = [['d0', 1], ['d1', 1], ['d2', 2]].map(([sessionId, scheduleRevision], index) =>
+      ({ id: `published-${index}`, sessionId: sessionId as string, volunteerId: 'a', scheduleRevision: scheduleRevision as number, status: 'assigned' as const }));
+    const midweek = { now: '2027-01-05T16:15:00Z', cutoverDate };
+    expect(violations(input, [pair('d2', 'a'), pair('d3', 'a')], midweek)).toEqual([['weekly-ceiling', 'd3', 'a']]);
+  });
+  it('does not count a started assignment that was cancelled', () => {
+    const days = ['2027-01-04', '2027-01-05', '2027-01-07', '2027-01-08'].map((date, index) => session(`d${index}`, '10:00', '11:00', { date }));
+    const input = publish(snapshot([volunteer('a')], days), [pair('d0', 'a'), pair('d1', 'a')]);
+    input.assignments[0] = { ...input.assignments[0]!, status: 'cancelled' };
+    const midweek = { now: '2027-01-05T16:15:00Z', cutoverDate };
+    expect(violations(input, [pair('d2', 'a'), pair('d3', 'a')], midweek)).toEqual([]);
+  });
 });
 
 /** The objective level that decides between two schedules, asserting `better` wins. */
