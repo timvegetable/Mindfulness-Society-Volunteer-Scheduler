@@ -1,5 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { availabilityForSessions, eligibleVolunteer, instantMilliseconds } from './availability';
+import { availabilityForSessions, eligibleVolunteer, instantMilliseconds, rangesOverlap } from './availability';
 import { applicationTimeZone } from './models';
 import type { ProposedAssignment, Session, Snapshot, Volunteer } from './models';
 import { currentAssignments, isSchedulable, schedulableSessions, workedAssignments } from './scheduler';
@@ -155,7 +155,7 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
       const other = allSessions.get(assignment.sessionId);
       if (!other || other.status === 'cancelled') {continue;}
       const times = timing(other);
-      if (times.start < own.end && own.start < times.end) {found.push(violation('overlap', other.id));}
+      if (rangesOverlap(times.start, times.end, own.start, own.end)) {found.push(violation('overlap', other.id));}
       else if (ruled(session) && ruled(other)
         && (times.start >= own.end ? times.start - own.end : own.start - times.end) < travelBufferMinutes(session, other) * 60_000) {
         found.push(violation('travel-buffer', other.id));
@@ -198,6 +198,16 @@ export function scheduleModel(snapshot: Snapshot, settings: RuleSettings): Sched
     },
     blockers,
   };
+}
+
+/**
+ * Whether `volunteerId` could take `sessionId` as a backup: no hard rule would stop them given `own`, their own
+ * assignments. A volunteer already in the session is not a backup (the placement would be a duplicate), and a full
+ * session or a rank-3 pair does not rule one out, as the assigned volunteer may cancel. The one owner of backup
+ * eligibility, for the backup lists and the "no backup" score level alike.
+ */
+export function isBackup(model: ScheduleModel, own: ReadonlyArray<ProposedAssignment>, sessionId: string, volunteerId: string): boolean {
+  return !model.blockers(own, sessionId, volunteerId).length;
 }
 
 /** Assignments in session start order, then session and volunteer ID, so results never depend on input order. */
@@ -268,7 +278,7 @@ export const scoreLevels = [
   'workload',
   /** 7. Consecutive weeks in which one volunteer has two or more sessions in both. */
   'backToBackHeavyWeeks',
-  /** 8. Upcoming sessions needing staff with no eligible, available, unassigned and non-overlapping backup. */
+  /** 8. Upcoming sessions needing staff with no backup: an eligible, available, unassigned volunteer no hard rule rules out (`isBackup`). */
   'sessionsWithoutBackup',
 ] as const;
 /** Objective levels in `scoreLevels` order, each lower-is-better; compare with `compareScores`, never weight them. */
@@ -317,8 +327,7 @@ export function scoreSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
     if (session.requiredStaffCount === 0) {continue;}
     if (count === 0) {emptySessions++;}
     unfilledPositions += Math.max(0, session.requiredStaffCount - count);
-    if (!model.candidates(session.id).some(volunteer => !keys.has(assignmentKey({ sessionId: session.id, volunteerId: volunteer.id }))
-      && !model.blockers(byVolunteer.get(volunteer.id) ?? [], session.id, volunteer.id).some(violation => violation.rule === 'overlap'))) {sessionsWithoutBackup++;}
+    if (!model.candidates(session.id).some(volunteer => isBackup(model, byVolunteer.get(volunteer.id) ?? [], session.id, volunteer.id))) {sessionsWithoutBackup++;}
   }
   const overLimit = [...ruledWeeks.values()].map(byWeek => [...byWeek.values()].reduce((sum, sessions) => sum + Math.max(0, sessions.size - weeklyLimit), 0));
   const kept = model.published.filter(assignment => keys.has(assignmentKey(assignment))).length;

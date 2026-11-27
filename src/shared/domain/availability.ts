@@ -99,7 +99,10 @@ export function availabilityForSessions(snapshot: Pick<Snapshot, 'recurringAvail
   };
 }
 
+/** The one definition of two time ranges overlapping: touching ends do not. */
+export const rangesOverlap = (aStart: number, aEnd: number, bStart: number, bEnd: number) => aStart < bEnd && bStart < aEnd;
+
 export function sessionsOverlap(a: Session, b: Session): boolean {
-  return instantMilliseconds(a.date, a.start, a.timeZone) < instantMilliseconds(b.date, b.end, b.timeZone)
-    && instantMilliseconds(b.date, b.start, b.timeZone) < instantMilliseconds(a.date, a.end, a.timeZone);
+  return rangesOverlap(instantMilliseconds(a.date, a.start, a.timeZone), instantMilliseconds(a.date, a.end, a.timeZone),
+    instantMilliseconds(b.date, b.start, b.timeZone), instantMilliseconds(b.date, b.end, b.timeZone));
 }

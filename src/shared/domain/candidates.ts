@@ -1,8 +1,8 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { availableForSession, eligibleVolunteer } from './availability';
+import { availableForSession, eligibleVolunteer, sessionsOverlap } from './availability';
 import { coversInterval } from './intervals';
-import { assignmentConflicts, currentAssignments } from './scheduler';
-import type { Candidate, Coverage, Session, Snapshot, Volunteer } from './models';
+import { currentAssignments } from './scheduler';
+import type { Assignment, Candidate, Coverage, Session, Snapshot, Volunteer } from './models';
 
 const ordered = (volunteers: Array<Volunteer>): Array<Volunteer> => volunteers.sort((a, b) => (a.readinessRank ?? 99) - (b.readinessRank ?? 99) || a.id.localeCompare(b.id));
 export function candidateCoverage(snapshot: Snapshot, candidate: Candidate): Coverage {
@@ -20,6 +20,10 @@ export function candidateSession(candidate: Candidate, centerName: string, now: 
   const date = nextOccurrence(candidate, now);
   return { id: `session-${candidate.id}-${date}`, kind: 'center', centerId: candidate.centerId, title: centerName, date, start: candidate.start, end: candidate.end, timeZone: candidate.timeZone, requiredStaffCount: candidate.requestedStaffCount, status: 'locked', sourceCandidateId: candidate.id, createdAt: now, updatedAt: now };
 }
+/** Whether the volunteer already has a published assignment overlapping `session`, which is not yet a session the scheduler can check. */
+const assignmentConflicts = (snapshot: Pick<Snapshot, 'sessions'>, assignments: ReadonlyArray<Pick<Assignment, 'sessionId' | 'volunteerId' | 'status'>>, volunteerId: string, session: Session) =>
+  assignments.some(assignment => assignment.status === 'assigned' && assignment.volunteerId === volunteerId && assignment.sessionId !== session.id
+    && snapshot.sessions.some(other => other.id === assignment.sessionId && other.status !== 'cancelled' && sessionsOverlap(session, other)));
 export function confirmedDateCoverage(snapshot: Snapshot, session: Session): Coverage {
   const assignments = currentAssignments(snapshot);
   const volunteers = ordered(snapshot.volunteers.filter((volunteer) => eligibleVolunteer(volunteer) && availableForSession(snapshot, volunteer.id, session)

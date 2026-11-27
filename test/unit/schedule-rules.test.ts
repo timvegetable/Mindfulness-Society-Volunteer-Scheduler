@@ -23,6 +23,7 @@ function snapshot(volunteers: Array<Volunteer>, sessions: Array<Session>): Snaps
 const violations = (input: Snapshot, assignments: Array<ProposedAssignment>, at = settings) =>
   checkSchedule(scheduleModel(input, at), assignments).map(v => [v.rule, v.sessionId, v.volunteerId]);
 const score = (input: Snapshot, assignments: Array<ProposedAssignment>, at = settings) => scoreSchedule(scheduleModel(input, at), assignments);
+const withoutBackup = (input: Snapshot, assignments: Array<ProposedAssignment>) => score(input, assignments)[scoreLevels.indexOf('sessionsWithoutBackup')];
 function publish(input: Snapshot, assignments: Array<ProposedAssignment>): Snapshot {
   input.schedulingRuns = [{ id: 'run', inputRevision: 0, outputRevision: 1, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] }];
   input.assignments = assignments.map((assignment, index) => ({ id: `published-${index}`, ...assignment, scheduleRevision: 1, status: 'assigned' }));
@@ -276,6 +277,25 @@ describe('schedule objective', () => {
     const input = snapshot([volunteer('a'), volunteer('b'), volunteer('c')], [session('here'), session('there', '10:30', '11:30', { centerId: 'c2' })]);
     input.availabilityExceptions = [{ id: 'c-busy', volunteerId: 'c', date: monday, kind: 'unavailable', start: '11:00', end: '11:30', timeZone: zone }];
     expect(decidingLevel(input, [pair('here', 'c'), pair('there', 'a')], [pair('here', 'a'), pair('there', 'b')])).toBe('sessionsWithoutBackup');
+  });
+  describe('no backup', () => {
+    it('counts a session whose only free volunteer is inside a travel buffer, as the backup list does', () => {
+      const input = snapshot([volunteer('a'), volunteer('b')], [session('far', '08:30', '09:30', { date: '2027-01-06', centerId: 'c2' }), on('2027-01-06', 'target')]);
+      const assignments = [pair('far', 'a'), pair('target', 'b')];
+      expect(derive(input, assignments).backups).toEqual([]);
+      expect(withoutBackup(input, assignments)).toBe(2);
+    });
+    it('counts a session whose only free volunteer is at the weekly ceiling, as the backup list does', () => {
+      const input = snapshot([volunteer('full'), volunteer('owner')], [on('2027-01-04', 'mon'), on('2027-01-05', 'tue'), on('2027-01-07', 'thu'), on('2027-01-06', 'target')]);
+      const assignments = [...assign('full', 'mon', 'tue', 'thu'), pair('target', 'owner')];
+      expect(derive(input, assignments).backups.filter(backup => backup.sessionId === 'target')).toEqual([]);
+      expect(withoutBackup(input, assignments)).toBe(1);
+    });
+    it('does not count a session that has a backup', () => {
+      const input = snapshot([volunteer('a'), volunteer('b')], [on('2027-01-06', 'target')]);
+      expect(derive(input, [pair('target', 'a')]).backups).toHaveLength(1);
+      expect(withoutBackup(input, [pair('target', 'a')])).toBe(0);
+    });
   });
   it('ties completely on identical schedules', () => {
     const input = snapshot([volunteer('a')], [session('s1')]);
