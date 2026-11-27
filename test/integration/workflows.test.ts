@@ -21,6 +21,8 @@ const payloads: Record<Operation, unknown> = {
   'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': {},
   'admin.import.whenIsGood.preview': {},
   'admin.import.whenIsGood.promote': {},
+  'admin.import.sessions.preview': { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' },
+  'admin.import.sessions.promote': { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' },
   'admin.import.mapping.upsert': { sourceParticipantId: 'a', volunteerId: 'volunteer-1' },
   'admin.insights.read': {}, 'center.candidate.read': {},
   'center.candidate.update': { ...candidateInput, centerId: 'center-1' },

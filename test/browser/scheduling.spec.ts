@@ -470,3 +470,44 @@ test('schedule diff follows the supplied grouped-date reference', async ({ page 
   await expect(page.locator('.schedule-diff-frame > .schedule-unchanged')).toBeVisible();
   await checkLayout(page);
 });
+
+test('an administrator downloads the template, previews a session CSV and adds its sessions once', async ({ page }) => {
+  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
+  const viewport = page.viewportSize()!;
+  await page.goto(`/__browser-check?width=${viewport.width}&height=${viewport.height}`);
+  await page.getByRole('button', { name: 'Add sessions', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Add sessions from a CSV', exact: true })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download template', exact: true }).click();
+  const template = await download;
+  expect(template.suggestedFilename()).toBe('sessions-template.csv');
+  expect(await (await template.createReadStream()).toArray().then(chunks => Buffer.concat(chunks).toString('utf8'))).toBe('kind,center,title,date,start,end,staff\n');
+
+  const rows = Array.from({ length: 40 }, (_, i) => i % 2
+    ? `univ100,,UNIV100 Section ${String(101 + i).padStart(4, '0')},2027-02-${String(1 + (i - 1) / 2).padStart(2, '0')},09:30,10:45,1`
+    : `center,Synthetic Center,"Spring sit, week ${i / 2 + 1}",2027-01-${String(4 + (i / 2)).padStart(2, '0')},12:00,13:00,2`);
+  const file = { name: 'spring.csv', mimeType: 'text/csv', buffer: Buffer.from(['kind,center,title,date,start,end,staff', ...rows].join('\n')) };
+  await page.getByLabel('CSV file', { exact: true }).setInputFiles(file);
+  await page.getByRole('button', { name: 'Preview file', exact: true }).click();
+  await expect(page.locator('.session-import-result .notice')).toHaveText('40 sessions to add · 0 rows already present · 0 errors');
+  await expect(page.locator('.session-import-result tbody tr').first()).toContainText('Synthetic Center');
+  await expect(page.locator('.session-import-result tbody tr').first()).toContainText('Spring sit, week 1');
+  await checkLayout(page);
+  await page.getByRole('button', { name: 'Add 40 sessions', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('40 sessions added. Preview the schedule before publishing.');
+  await expect(page.locator('.session-import-result')).toBeEmpty();
+
+  await page.getByLabel('CSV file', { exact: true }).setInputFiles(file);
+  await page.getByRole('button', { name: 'Preview file', exact: true }).click();
+  await expect(page.locator('.session-import-result .notice')).toHaveText('0 sessions to add · 40 rows already present · 0 errors');
+  await expect(page.getByText('No new sessions in this file.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Add \d+ session/ })).toHaveCount(0);
+  await page.getByText('Already present (40)', { exact: true }).click();
+  await checkLayout(page);
+
+  await page.getByLabel('CSV file', { exact: true }).setInputFiles({ ...file, buffer: Buffer.from('kind,center,title,date,start,end,staff\ncenter,Unknown Center,Sit,2027-01-04,12:00,13:00,1\nuniv100,,Class,2027-01-05,13:00,12:00,3') });
+  await page.getByRole('button', { name: 'Preview file', exact: true }).click();
+  const errors = page.locator('.session-import-result table').first();
+  await expect(errors.locator('tbody tr')).toHaveText([/^2Center "Unknown Center" does not match an active center\.$/, /^3End must be after start\.$/, /^3Staff must be 0, 1 or 2\.$/]);
+  await expect(page.getByRole('button', { name: /^Add \d+ session/ })).toHaveCount(0);
+});
