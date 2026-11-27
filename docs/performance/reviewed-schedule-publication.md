@@ -17,6 +17,16 @@ Bounded-work audit notes:
 - The request is rejected before any work beyond validation when the preview's revisions are stale. Rule violations in a rejection are capped at 50, with the total.
 - Not changed, and still the largest costs: every past run's assignments and backups are loaded, cloned and diffed on each publish (audit change 1), and `schedulableSessions` sorts through Temporal conversions whose caches hold 256 entries, so inputs above about 256 sessions thrash them.
 
+## Restoring an earlier revision (issue #27)
+
+| Request | Server work | Grows with |
+| --- | --- | --- |
+| `admin.schedule.revisions` | One query on `scheduling_runs` joined to `users` for the publisher: `status = 'completed'`, newest first, `LIMIT 51`, resumed by an `(output_revision, id)` keyset cursor, using `idx_scheduling_runs_output_revision` (migration `0009`). It reads no assignments. | Nothing: at most 50 rows per page; the browser asks for older pages only when the administrator does. No silent limit: the cursor reaches every revision. |
+| `admin.schedule.restore.preview` | The publication projection, then the rule model, one pass through `admitAssignments` (indexed, like `checkSchedule`) and one `reviewProposal` for the derived shortfalls. Writes nothing. | The chosen revision's assignments, plus the same stored-assignment read as publish (audit change 1). The response lists only the sessions and volunteers it mentions. |
+| `admin.schedule.restore` | The same as publish with the plan's assignments as the proposal, through `publishAssignments` and `reviewProposal`; fenced on the reviewed `schedulingInputRevision` and `publishedRevision`. | The same as publish. |
+
+A restore adds no table and no column. Its request is three integers, so it is far inside the 64 KiB limit. Local or production CPU for these requests has **not** been measured.
+
 ## Method
 
 A temporary vitest probe (removed after use, per [validation guidance](../agents/validation.md)) built a deterministic synthetic snapshot, then measured process CPU time (`process.cpuUsage`, user plus system) in Node 24 on an AMD Ryzen 7 PRO 6850U, 7 repetitions after construction, so the first sample includes a cold JIT. It calls the real handlers' building blocks in-process and omits D1, authentication, HTTP and workerd, so it is a relative comparison, not a production prediction.

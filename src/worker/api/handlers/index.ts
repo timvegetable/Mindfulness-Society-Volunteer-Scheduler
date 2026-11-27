@@ -7,7 +7,7 @@ import type { Operation } from '../../../shared/api/schemas';
 import { computeInsights } from '../../../shared/domain/insights';
 import { canUseCenter } from '../policies';
 import { dashboard, updateRecurring, createException, cancelAssignment } from './volunteer';
-import { previewSchedule, publishSchedule } from './schedule';
+import { previewRestore, previewSchedule, publishSchedule, readScheduleRevisions, restoreSchedule } from './schedule';
 import { readCandidates, updateCandidate, confirmCandidate } from './candidates';
 import { previewImport, promoteImport, upsertMapping } from './imports';
 import { previewSessionImport, promoteSessionImport } from './sessionImports';
@@ -40,6 +40,9 @@ export function handleOperation(operation: Operation, payload: unknown, ctx: Han
     case 'admin.schedule.read': return Effect.succeed(scheduleView(ctx.state, ctx.now));
     case 'admin.schedule.preview': return Effect.succeed(previewSchedule(ctx));
     case 'admin.schedule.rerun': return publishSchedule(ctx, input('admin.schedule.rerun'));
+    case 'admin.schedule.revisions': return readScheduleRevisions(input('admin.schedule.revisions').before ?? null);
+    case 'admin.schedule.restore.preview': return previewRestore(ctx, input('admin.schedule.restore.preview'));
+    case 'admin.schedule.restore': return restoreSchedule(ctx, input('admin.schedule.restore'));
     case 'admin.schedule.emails.read': return Effect.gen(function* () { return { delivery: yield* (yield* Database).readScheduleChangeEmailStatus }; });
     case 'center.candidate.read': return Effect.succeed(readCandidates(ctx));
     case 'center.candidate.update': return updateCandidate(ctx, input('center.candidate.update'));
