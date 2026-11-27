@@ -64,6 +64,8 @@ export const PendingParticipantSchema = object({ ...ImportParticipantSchema.fiel
 export const CoverageSchema = object({ volunteers: Schema.Array(VolunteerSchema), requestedCount: count, shortfall: count });
 export const CandidateWithCoverageSchema = object({ candidate: CandidateSchema, coverage: CoverageSchema });
 export const GridCellSchema = object({ weekday: workday, ...interval, volunteers: Schema.Array(VolunteerSchema), count: revision }).check(validInterval);
+export const SessionCsvRowSchema = object({ row: integer.check(Schema.isBetween({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER })), kind: SessionSchema.fields.kind, centerId: Schema.NullOr(text), title: text, date, ...interval, timeZone: zone, requiredStaffCount: count }).check(validInterval);
+export const SessionCsvErrorSchema = object({ row: Schema.NullOr(revision), message: text });
 export const ScheduleOutputSchema = object({ assignments: Schema.Array(object({ sessionId: text, volunteerId: text })), backups: Schema.Array(object({ sessionId: text, volunteerId: text, position: revision })), shortfalls: Schema.Array(ShortfallSchema) });
 
 const empty = object({}).check(Schema.makeFilter((value) => typeof value === 'object' && value !== null && !Array.isArray(value) && Reflect.ownKeys(value).length === 0));
@@ -83,6 +85,8 @@ export const payloadSchemas = {
   'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': empty,
   'admin.import.whenIsGood.preview': empty,
   'admin.import.whenIsGood.promote': empty,
+  'admin.import.sessions.preview': object({ csv: Schema.String }),
+  'admin.import.sessions.promote': object({ csv: Schema.String }),
   'admin.import.mapping.upsert': object({ sourceParticipantId: Schema.optionalKey(text), sourceEmail: Schema.optionalKey(text), sourceName: Schema.optionalKey(text), volunteerId: text }).check(Schema.makeFilter((value) => !!(value.sourceParticipantId || value.sourceEmail || value.sourceName), { parseOptions: { onExcessProperty: 'error' } })),
   'admin.insights.read': empty, 'center.candidate.read': empty,
   'center.candidate.update': candidateUpdate,
@@ -113,6 +117,8 @@ export const resultSchemas = {
   'admin.schedule.preview': object({ ...revisions, sessions: Schema.Array(SessionSchema), output: ScheduleOutputSchema }),
   'admin.import.whenIsGood.preview': object({ ...revisions, import: ImportRunSchema }),
   'admin.import.whenIsGood.promote': object({ ...revisions, import: ImportRunSchema }),
+  'admin.import.sessions.preview': object({ ...revisions, sessions: Schema.Array(SessionCsvRowSchema), skipped: Schema.Array(SessionCsvRowSchema), errors: Schema.Array(SessionCsvErrorSchema), centers: Schema.Array(SessionCenterSchema) }),
+  'admin.import.sessions.promote': object({ ...revisions, sessions: Schema.Array(SessionSchema), skipped: Schema.Array(SessionCsvRowSchema), centers: Schema.Array(SessionCenterSchema) }),
   'admin.import.mapping.upsert': object({ ...revisions, mapping: ImportMappingSchema }),
   'admin.insights.read': object({ ...revisions, leftoverVolunteers: Schema.Array(VolunteerSchema), grid: Schema.Array(GridCellSchema) }),
   'center.candidate.read': object({ ...revisions, candidates: Schema.Array(CandidateWithCoverageSchema), centers: Schema.Array(CenterSchema) }),

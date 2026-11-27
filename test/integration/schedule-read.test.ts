@@ -109,6 +109,12 @@ describe('prepared schedule public read workflow', () => {
     const prepared = await view(app); expect(prepared).toEqual(success(await app.request('admin.schedule.read')));
     expect(prepared.sessions.some(row => row.sourceCandidateId === 'candidate-1')).toBe(true);
   });
+  it('includes sessions added from a CSV immediately', async () => {
+    const app = await application();
+    success(await app.request('admin.import.sessions.promote', { csv: 'kind,center,title,date,start,end,staff\nuniv100,,UNIV100 Section 0101,2027-01-26,09:30,10:45,1' }));
+    const prepared = await view(app); expect(prepared).toEqual(success(await app.request('admin.schedule.read')));
+    expect(prepared.sessions.some(row => row.title === 'UNIV100 Section 0101' && row.status === 'confirmed')).toBe(true);
+  });
   it('keeps empty schedules, equal-revision tie selection and legacy shortfalls equivalent', async () => {
     const app = await application(false);
     expect((await view(app)).run).toBeNull();

@@ -69,6 +69,7 @@ const operationTableKeys: Partial<Record<Operation, ReadonlyArray<typeof tables[
   'admin.sync.read': ['users', 'volunteers', 'imports', 'synchronizations'],
   'admin.sync.now': synchronizationHeadKeys,
   'admin.schedule.preview': ['users', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'recurringAvailability', 'availabilityExceptions'],
+  'admin.import.sessions.preview': ['users', 'centers', 'sessions'],
   'admin.schedule.read': ['users', 'centers', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'backups'],
   'volunteer.dashboard': ['users', 'centers', 'volunteers', 'sessions', 'schedulingRuns', 'assignments', 'recurringAvailability', 'availabilityExceptions', 'synchronizations', 'calendarSubscriptions'],
   'volunteer.calendar.read': ['users', 'volunteers', 'calendarSubscriptions'],
