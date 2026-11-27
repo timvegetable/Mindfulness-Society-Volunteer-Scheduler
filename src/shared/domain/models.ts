@@ -98,6 +98,7 @@ export interface VolunteerChange {
 }
 /** Keyset position in the newest-first history: entries strictly older than this (occurredAt, then id). */
 export interface VolunteerChangeCursor { occurredAt: string; id: string }
+export interface ScheduleRevisionCursor { outputRevision: number; id: string }
 export interface Snapshot {
   centers: Array<Center>; volunteers: Array<Volunteer>; users: Array<User>; recurringAvailability: Array<RecurringInterval>;
   availabilityExceptions: Array<AvailabilityException>; candidateSchedules: Array<Candidate>; sessions: Array<Session>;

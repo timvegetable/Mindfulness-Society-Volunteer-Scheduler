@@ -34,6 +34,7 @@ function harness() {
     Layer.succeed(Database, {
       read: Effect.sync(() => structuredClone(state)),
       readVolunteerChanges: () => Effect.succeed({ changes: [], older: null }),
+      readScheduleRevisions: () => Effect.succeed({ revisions: [], older: null }),
       claimScheduleChangeEmails: () => Effect.succeed([]),
       recordScheduleChangeEmail: () => Effect.void,
       readScheduleChangeEmailStatus: Effect.succeed(null),

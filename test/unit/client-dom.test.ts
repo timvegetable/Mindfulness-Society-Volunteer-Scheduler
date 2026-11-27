@@ -33,6 +33,9 @@ let volunteerPages: Array<ResultOf<'admin.volunteer.history'>>;
 let adminSchedule: ResultOf<'admin.schedule.read'> | undefined;
 /** What the fake server's preview returns beyond its defaults: the scheduling inputs the browser computes a proposal from. */
 let previewInputs: Partial<ResultOf<'admin.schedule.preview'>>;
+/** Pages the fake server returns for `admin.schedule.revisions`, in order, and what it returns when asked to review a restore. */
+let revisionPages: Array<ResultOf<'admin.schedule.revisions'>>;
+let restorePreview: Omit<ResultOf<'admin.schedule.restore.preview'>, 'dataRevision' | 'schedulingInputRevision'>;
 let rerunFailure: { code: string; message: string; details?: unknown } | undefined;
 const weeklyAvailability = (...volunteers: Array<Volunteer>) => volunteers.flatMap(item => [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ id: `r-${item.id}-${weekday}`, volunteerId: item.id, weekday: weekday as 1, start: '00:00', end: '23:59', timeZone: 'America/New_York' })));
 const unavailableOn = (volunteerId: string, ...dates: Array<string>) => dates.map(date => ({ id: `away-${volunteerId}-${date}`, volunteerId, date, kind: 'unavailable' as const, start: '00:00', end: '23:59', timeZone: 'America/New_York' }));
@@ -58,6 +61,9 @@ async function mount() {
     else if (body.operation === 'admin.schedule.preview') {data = { ...base, dataRevision: previewRevision, now: '2026-09-01T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: 0,
       sessions: adminSchedule?.sessions ?? [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }],
       volunteers: [volunteer], recurringAvailability: weeklyAvailability(volunteer), availabilityExceptions: [], published: [], ...previewInputs };}
+    else if (body.operation === 'admin.schedule.revisions') {data = revisionPages.shift()!;}
+    else if (body.operation === 'admin.schedule.restore.preview') {data = { ...base, schedulingInputRevision: 5, ...restorePreview };}
+    else if (body.operation === 'admin.schedule.restore') {data = { ...base, run: null, assignments: [], backups: [], shortfalls: [], sessions: [session], volunteers: [volunteer], centers: [sessionCenter], stale: false };}
     else if (body.operation === 'admin.schedule.emails.read') {
       if (changeEmailDelivery === 'unavailable') {return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'The database operation could not be completed.' } }));}
       data = { ...base, delivery: changeEmailDelivery };
@@ -83,7 +89,7 @@ async function mount() {
 beforeEach(() => {
   document.body.replaceChildren(); const app = document.createElement('div'); app.id = 'app'; document.body.append(app);
   requests = []; roles = ['volunteer']; confirmAnswer = false; confirmMessage = ''; previewRevision = 7; configId = 'fake.apps.googleusercontent.com'; initialized = 0; dashboardRead = undefined; volunteerDashboardOverride = undefined;
-  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; changeEmailDelivery = null;
+  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; revisionPages = []; restorePreview = { outputRevision: 1, publishedRevision: 3, added: [], removed: [], kept: [], dropped: [], shortfalls: [], sessions: [], volunteers: [], centers: [] }; changeEmailDelivery = null;
   insightsGrid = [{ weekday: 1, start: '09:00', end: '10:00', count: 1, volunteers: [volunteer] }];
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
@@ -96,6 +102,69 @@ const volunteerChangeEntry = (id: string, at: string) => ({ id, occurredAt: at, 
 const volunteerRows = () => [...document.querySelectorAll('.volunteers-panel tbody tr')];
 
 const explanations = () => [...document.querySelectorAll('.schedule-panel .shortfall-reasons')].map(node => node.textContent);
+
+const openVersions = async () => {
+  const panel = document.querySelector<HTMLDetailsElement>('.schedule-versions')!;
+  panel.open = true; panel.dispatchEvent(new Event('toggle')); await settle();
+  return panel;
+};
+const revision = (outputRevision: number, publishedBy: string | null = 'admin@example.test') => ({ outputRevision, publishedAt: '2026-10-04T12:00:00.000Z', publishedBy });
+const versionRows = () => [...document.querySelectorAll('.schedule-versions tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent));
+
+describe('restoring an earlier published schedule', () => {
+  beforeEach(() => {
+    roles = ['administrator'];
+    adminSchedule = { ...base, run: { id: 'run-3', inputRevision: 2, outputRevision: 3, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] }, assignments: [], backups: [], shortfalls: [],
+      sessions: [session], volunteers: [volunteer, secondVolunteer], centers: [sessionCenter], stale: false };
+  });
+  it('lists versions only once asked, with who published each, and pages older ones with the cursor', async () => {
+    revisionPages = [{ ...base, revisions: [revision(3), revision(2, null)], older: { outputRevision: 2, id: 'run-2' } }, { ...base, revisions: [revision(1, 'other@example.test')], older: null }];
+    await signIn(); click('Schedule'); await settle();
+    expect(requests.some(request => request.operation === 'admin.schedule.revisions')).toBe(false);
+    await openVersions();
+    expect(requests.filter(request => request.operation === 'admin.schedule.revisions')).toHaveLength(1);
+    expect(versionRows().map(row => [row[0], row[2], row[3]])).toEqual([['3 (published now)', 'admin@example.test', '—'], ['2', 'Unknown', 'Review restore']]);
+    click('Show older versions'); await settle();
+    expect(requests.filter(request => request.operation === 'admin.schedule.revisions').at(-1)?.payload).toEqual({ before: { outputRevision: 2, id: 'run-2' } });
+    expect(versionRows().map(row => row[0])).toEqual(['3 (published now)', '2', '1']);
+    expect([...document.querySelectorAll('button')].some(node => node.textContent === 'Show older versions' && !node.hidden)).toBe(false);
+  });
+  it('shows what a restore would change and drop before anything is saved, then restores what was reviewed', async () => {
+    revisionPages = [{ ...base, revisions: [revision(3), revision(1)], older: null }];
+    restorePreview = { outputRevision: 1, publishedRevision: 3, added: [{ sessionId: 's1', volunteerId: 'v1' }], removed: [{ sessionId: 's1', volunteerId: 'v2' }], kept: [],
+      dropped: [{ sessionId: 's1', volunteerId: 'v2', reasons: ['started', 'unavailable'] }], shortfalls: [{ sessionId: 's1', required: 1, assigned: 0, missing: 1 }],
+      sessions: [session], volunteers: [volunteer, secondVolunteer], centers: [sessionCenter] };
+    await signIn(); click('Schedule'); await settle(); await openVersions();
+    click('Review restore'); await settle();
+    const review = document.querySelector('.restore-review')!.textContent;
+    expect(review).toContain('Restore version 1?');
+    expect(review).toContain('1 assignment added, 1 assignment removed');
+    expect(review).toContain('Added (1)'); expect(review).toContain('Alice · Opal Senior Center · 2099-10-06 · 9:00 AM–10:00 AM');
+    expect(review).toContain('Dropped, because it is no longer valid (1)');
+    expect(review).toContain('Bob cannot be restored because the session has already started; is not available for the whole session');
+    expect(review).toContain('Opal Senior Center · 2099-10-06 · 9:00 AM–10:00 AM: 1 of 1 places unfilled');
+    expect(review).not.toContain('Kept as published');
+    expect(requests.some(request => request.operation === 'admin.schedule.restore')).toBe(false);
+
+    click('Restore version 1'); await settle();
+    expect(confirmMessage).toContain('Restore version 1?');
+    expect(requests.some(request => request.operation === 'admin.schedule.restore')).toBe(false);
+    confirmAnswer = true; click('Restore version 1'); await settle();
+    const restore = requests.find(request => request.operation === 'admin.schedule.restore')!;
+    expect(restore.payload).toEqual({ outputRevision: 1, schedulingInputRevision: 5, publishedRevision: 3 });
+    expect(restore.expectedRevision).toBe(base.dataRevision);
+    expect(document.querySelector('[role=status], .status')?.textContent).toContain('Version 1 has been restored as a new published version.');
+  });
+  it('says plainly when restoring would change nothing and lets the administrator cancel', async () => {
+    revisionPages = [{ ...base, revisions: [revision(3), revision(1)], older: null }];
+    await signIn(); click('Schedule'); await settle(); await openVersions();
+    click('Review restore'); await settle();
+    expect(document.querySelector('.restore-review')?.textContent).toContain('Restoring would not change any upcoming assignment.');
+    click('Cancel'); await settle();
+    expect(document.querySelector('.restore-review')?.textContent).toBe('');
+  });
+});
+
 describe('client DOM behaviors', () => {
   it('keeps edits entered while Reload view is waiting for saved data', async () => {
     await signIn();

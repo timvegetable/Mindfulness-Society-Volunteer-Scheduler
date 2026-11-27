@@ -226,6 +226,28 @@ export function checkSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
   return found;
 }
 
+/**
+ * The assignments of `proposed` that can stand beside the published ones every proposal must keep
+ * (`model.frozen`), placed in canonical order; each of the others comes back with the hard rules that rule it out.
+ * `admitted` is canonical order and always passes `checkSchedule`.
+ */
+export function admitAssignments(model: ScheduleModel, proposed: ReadonlyArray<ProposedAssignment>): {
+  admitted: Array<ProposedAssignment>; rejected: Array<{ assignment: ProposedAssignment; violations: Array<Violation> }>;
+} {
+  const placed = new PlacedAssignments();
+  const taken = new Set<string>();
+  const admitted = [...model.frozen];
+  for (const assignment of model.frozen) {placed.add(assignment); taken.add(assignmentKey(assignment));}
+  const rejected: Array<{ assignment: ProposedAssignment; violations: Array<Violation> }> = [];
+  for (const assignment of canonicalOrder(model.order, proposed)) {
+    if (taken.has(assignmentKey(assignment))) {continue;}
+    const violations = model.blockers(placed.around(assignment.sessionId, assignment.volunteerId), assignment.sessionId, assignment.volunteerId);
+    if (violations.length) {rejected.push({ assignment, violations });}
+    else {placed.add(assignment); taken.add(assignmentKey(assignment)); admitted.push(assignment);}
+  }
+  return { admitted: canonicalOrder(model.order, admitted), rejected };
+}
+
 export const scoreLevels = [
   /** 1. Upcoming sessions needing staff with no one assigned. */
   'emptySessions',

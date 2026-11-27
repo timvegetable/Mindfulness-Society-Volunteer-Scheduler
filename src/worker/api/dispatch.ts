@@ -85,8 +85,8 @@ export function dispatch(raw: unknown, config: AppConfig) {
         if (replay.fingerprint !== fingerprint) {return yield* Effect.fail(new AppError('INVALID_REQUEST', 'This idempotency key was used with different input.'));}
         return replay.response;
       }
-      // Publishing is fenced by the scheduling inputs and published revision it was reviewed against, so unrelated writes do not block it.
-      if (envelope.expectedRevision !== before.dataRevision && operation !== 'admin.schedule.rerun') {return yield* Effect.fail(new AppError('STALE_REVISION', 'Data changed. Reload before saving.'));}
+      // Publishing and restoring are fenced by the scheduling inputs and published revision it was reviewed against, so unrelated writes do not block it.
+      if (envelope.expectedRevision !== before.dataRevision && operation !== 'admin.schedule.rerun' && operation !== 'admin.schedule.restore') {return yield* Effect.fail(new AppError('STALE_REVISION', 'Data changed. Reload before saving.'));}
     }
     if (operation === 'admin.sync.now') {
       const jobs = yield* Effect.serviceOption(SynchronizationJobs);
