@@ -42,8 +42,9 @@ export default defineConfig({
     },
     {
       // Synthetic HTTP boundaries: scheduled.test.ts stubs external whenisgood.net fetch in Node without MSW,
+      // d1-backup.test.ts stubs the external Cloudflare D1/R2 REST API the same way,
       // and workspace/role-workspace supply the credential-free browser preview harness for `npm run dev:browser`.
-      files: ['test/integration/scheduled.test.ts', 'test/browser/workspace.ts', 'test/browser/role-workspace.ts'],
+      files: ['test/integration/scheduled.test.ts', 'test/unit/d1-backup.test.ts', 'test/browser/workspace.ts', 'test/browser/role-workspace.ts'],
       rules: {
         'landmines/no-test-doubles': 'off',
       },
