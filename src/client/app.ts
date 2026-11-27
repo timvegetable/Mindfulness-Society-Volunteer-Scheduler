@@ -3,7 +3,8 @@ import { ApiClient, ApiError } from './api';
 import type { Candidate, Session, Volunteer, VolunteerChangeKind } from '../shared/domain/models';
 import { formatSessionTitle } from '../shared/domain/session-label';
 import { groupWeeklyScheduleRows, ruleDescriptions } from '../shared/domain/schedule-presentation';
-import { proposeSchedule, publicationRequest } from '../shared/domain/schedule-proposal';
+import { proposalSearch, publicationRequest } from '../shared/domain/schedule-proposal';
+import type { Proposal } from '../shared/domain/schedule-proposal';
 import type { GroupedScheduleRow, ScheduleOccurrence } from '../shared/domain/schedule-presentation';
 import { instantMilliseconds, sessionsStartingAfter } from '../shared/domain/availability';
 import { RuleViolationsSchema } from '../shared/api/schemas';
@@ -542,6 +543,21 @@ function scheduleOccurrences(
 }
 
 
+/**
+ * Runs the schedule search a slice at a time, handing the page back between slices so it stays responsive.
+ * Gives up, returning undefined, once `wanted` says the result is no longer needed.
+ */
+async function proposeInSlices(inputs: ResultOf<'admin.schedule.preview'>, wanted: () => boolean): Promise<Proposal | undefined> {
+  const steps = proposalSearch(inputs);
+  for (;;) {
+    // Pausing before the first slice too lets the page show that the search is running.
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    if (!wanted()) {return undefined;}
+    const step = steps.next();
+    if (step.done) {return step.value;}
+  }
+}
+
 const volunteerCount = (count: number) => `${count} volunteer${count === 1 ? '' : 's'}`;
 function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'admin.schedule.emails.read'>['delivery'] | undefined) {
   const schedule = card('Session schedule'); schedule.classList.add('schedule-panel'); content.append(schedule);
@@ -561,7 +577,10 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     if (emails.pending) {schedule.append(el('p', `Version ${emails.scheduleRevision} change emails: ${emails.pending} waiting to send.`, 'notice change-email-status'));}
   }
   const scheduleArea = el('div'); let previewRevision: number | undefined;
-  let reviewed: { preview: ResultOf<'admin.schedule.preview'>; proposal: ReturnType<typeof proposeSchedule> } | undefined;
+  let reviewed: { preview: ResultOf<'admin.schedule.preview'>; proposal: Proposal } | undefined;
+  const searching = el('p', 'Optimizing…', 'muted schedule-search-state'); searching.setAttribute('role', 'status'); searching.hidden = true;
+  const searchLimit = el('p', 'Stopped at the search limit. This schedule is valid and at least as good as the old scheduler, but may not be the best possible.', 'notice schedule-search-limit');
+  searchLimit.hidden = true;
   const rejection = el('div', '', 'notice schedule-rejection'); rejection.hidden = true; rejection.setAttribute('role', 'alert');
   /** Lists the hard rules a rejected publication broke, naming the volunteer and session of each. */
   function showRejection(error: unknown) {
@@ -604,7 +623,9 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     const preview = await api.call('admin.schedule.preview', {});
     if (preview.dataRevision !== data.dataRevision) {throw new ApiError('STALE_REVISION', 'Reload the schedule and review a new preview.');}
     // The browser computes the proposal from the inputs; the server checks it again when it is published.
-    const proposal = proposeSchedule(preview);
+    searching.hidden = false; publish.disabled = true;
+    const proposal = await proposeInSlices(preview, () => schedule.isConnected).finally(() => { searching.hidden = true; publish.disabled = !reviewed; });
+    if (!proposal) {return;}
     reviewed = { preview, proposal }; rejection.hidden = true;
     content.dataset.reviewing = 'true';
     previewRevision = preview.dataRevision;
@@ -618,7 +639,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     comparisonBar.hidden = false; publish.disabled = false; publish.hidden = false;
     renderMode();
   });
-  toolbar.append(append(el('div', '', 'actions'), previewButton, publish)); schedule.append(rejection, comparisonBar, scheduleArea);
+  toolbar.append(append(el('div', '', 'actions'), previewButton, publish)); schedule.append(searching, rejection, searchLimit, comparisonBar, scheduleArea);
   function occurrenceTable(rows: ReadonlyArray<ScheduleOccurrence>, published: boolean) {
     return table(published ? ['Session', 'Status', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'] : ['Session', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'], groupWeeklyScheduleRows(rows).map(group => {
       const occurrence = group.occurrences[0]!;
@@ -637,6 +658,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'a
     schedule.querySelector('h2')!.textContent = mode === 'Published' ? 'Session schedule' : 'Schedule preview';
     if (mode === 'Published') {publishedState();} else {description.textContent = 'Preview · Unpublished changes';}
     staleNotice.hidden = mode !== 'Published';
+    searchLimit.hidden = mode === 'Published' || !reviewed?.proposal.search.exhausted;
     for (const [value, control] of modeButtons) {control.setAttribute('aria-pressed', String(value === mode));}
     if (comparison) {
       modeButtons.get('Changes')!.textContent = `Changes · ${comparison.groups.length}`;

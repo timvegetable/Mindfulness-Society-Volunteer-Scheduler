@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { groupAssignments, proposeSchedule } from '../../src/shared/domain/schedule-proposal';
+import { searchBudget } from '../../src/shared/domain/schedule-search';
 import { createApplication, interval, success } from '../helpers/application';
 import type { Application } from '../helpers/application';
 import { publishProposal } from '../helpers/schedule';
@@ -37,8 +38,10 @@ describe('previewing the scheduling inputs', () => {
     expect(preview).toMatchObject({ now: '2026-10-04T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: 0, published: [], schedulingInputRevision: 0 });
     expect(preview.sessions.map(row => row.id)).toEqual(['session-1']);
     expect(preview.volunteers.map(row => row.id)).toEqual(['volunteer-1', 'volunteer-2']);
+    // Every session is before the cutover, so there is nothing to search.
     expect(proposeSchedule(preview)).toEqual({
-      assignments: [pair('session-1', 'volunteer-1')], backups: [{ sessionId: 'session-1', volunteerId: 'volunteer-2', position: 1 }], shortfalls: [] });
+      assignments: [pair('session-1', 'volunteer-1')], backups: [{ sessionId: 'session-1', volunteerId: 'volunteer-2', position: 1 }], shortfalls: [],
+      search: { budget: searchBudget, work: 0, exhausted: false, groups: 0, largestGroup: 0 } });
   });
 });
 

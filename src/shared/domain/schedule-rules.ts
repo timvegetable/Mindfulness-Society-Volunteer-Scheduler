@@ -269,10 +269,14 @@ export function scoreSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
     return true;
   });
   const staffed = new Map<string, number>(), perVolunteer = new Map<string, number>(), perDay = new Map<string, number>();
+  // An overlap involves only the volunteer's own assignments, so the backup check reads just those.
+  const byVolunteer = new Map<string, Array<ProposedAssignment>>();
   const weeks = new Map<string, Map<string, number>>(), ruledWeeks = new Map<string, Map<string, Set<string>>>();
   for (const { sessionId, volunteerId } of proposal) {
     increment(staffed, sessionId);
     increment(perVolunteer, volunteerId);
+    if (!byVolunteer.has(volunteerId)) {byVolunteer.set(volunteerId, []);}
+    byVolunteer.get(volunteerId)!.push({ sessionId, volunteerId });
     increment(perDay, `${volunteerId}\0${model.day(sessionId)}`);
     if (!weeks.has(volunteerId)) {weeks.set(volunteerId, new Map());}
     increment(weeks.get(volunteerId)!, model.week(sessionId));
@@ -291,7 +295,7 @@ export function scoreSchedule(model: ScheduleModel, assignments: ReadonlyArray<P
     if (count === 0) {emptySessions++;}
     unfilledPositions += Math.max(0, session.requiredStaffCount - count);
     if (!model.candidates(session.id).some(volunteer => !keys.has(assignmentKey({ sessionId: session.id, volunteerId: volunteer.id }))
-      && !model.blockers(proposal, session.id, volunteer.id).some(violation => violation.rule === 'overlap'))) {sessionsWithoutBackup++;}
+      && !model.blockers(byVolunteer.get(volunteer.id) ?? [], session.id, volunteer.id).some(violation => violation.rule === 'overlap'))) {sessionsWithoutBackup++;}
   }
   const overLimit = [...ruledWeeks.values()].map(byWeek => [...byWeek.values()].reduce((sum, sessions) => sum + Math.max(0, sessions.size - weeklyLimit), 0));
   const kept = model.published.filter(assignment => keys.has(assignmentKey(assignment))).length;

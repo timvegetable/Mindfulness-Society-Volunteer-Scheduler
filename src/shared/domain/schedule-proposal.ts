@@ -5,6 +5,8 @@ import type { AvailabilityException, ProposedAssignment, RecurringInterval, Sche
 import { checkSchedule, scheduleModel } from './schedule-rules';
 import type { RuleSettings, Violation } from './schedule-rules';
 import { currentAssignments, currentRun, deriveSchedule, generateSchedule } from './scheduler';
+import { optimizeSchedule, searchBudget } from './schedule-search';
+import type { SearchReport } from './schedule-search';
 
 /**
  * Everything the administrator's browser needs to propose a schedule: the sessions from the start of the current
@@ -40,15 +42,33 @@ export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): Sc
   };
 }
 
-/** The proposal the browser makes from the preview inputs; the seed allocator until the optimizing search replaces it. */
-export function proposeSchedule(inputs: SchedulingInputs): ScheduleOutput {
-  const snapshot: Snapshot = { ...emptySnapshot(), sessions: [...inputs.sessions], volunteers: [...inputs.volunteers],
+/** A proposal with what the search did to reach it. */
+export interface Proposal extends ScheduleOutput { search: SearchReport }
+
+/**
+ * The proposal the browser makes from the preview inputs: the seed allocator's schedule, improved for sessions
+ * after the cutover by the bounded search. It pauses after each slice of work so the page can stay responsive;
+ * use `proposeSchedule` to run it in one go.
+ */
+export function* proposalSearch(inputs: SchedulingInputs, budget = searchBudget): Generator<void, Proposal> {
+  // Volunteers in ID order, so the work the search counts (and so where it stops) never depends on input order.
+  const snapshot: Snapshot = { ...emptySnapshot(), sessions: [...inputs.sessions], volunteers: [...inputs.volunteers].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     recurringAvailability: [...inputs.recurringAvailability], availabilityExceptions: [...inputs.availabilityExceptions] };
   if (inputs.publishedRevision > 0) {
     snapshot.schedulingRuns = [{ id: 'published', inputRevision: 0, outputRevision: inputs.publishedRevision, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] }];
     snapshot.assignments = inputs.published.map((row, index) => ({ id: `published-${index}`, ...row, scheduleRevision: inputs.publishedRevision, status: 'assigned' }));
   }
-  return generateSchedule(snapshot, inputs.now, inputs.cutoverDate);
+  const seed = generateSchedule(snapshot, inputs.now, inputs.cutoverDate);
+  const model = scheduleModel(snapshot, inputs);
+  const { assignments, report } = yield* optimizeSchedule(model, seed.assignments, budget);
+  return assignments === seed.assignments ? { ...seed, search: report } : { assignments: [...assignments], ...deriveSchedule(snapshot, model, assignments), search: report };
+}
+export function proposeSchedule(inputs: SchedulingInputs, budget = searchBudget): Proposal {
+  const steps = proposalSearch(inputs, budget);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) {return step.value;}
+  }
 }
 
 /** Assignments grouped by session in first-seen order, which keeps a publish request well inside the 64 KiB limit. */

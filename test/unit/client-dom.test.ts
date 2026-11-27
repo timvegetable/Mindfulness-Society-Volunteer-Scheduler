@@ -208,6 +208,7 @@ describe('client DOM behaviors', () => {
     expect(document.querySelector('tbody')?.textContent).not.toContain('An older readable label');
     expect(document.querySelectorAll('table')).toHaveLength(1);
     expect(document.querySelector('h2')?.textContent).toBe('Schedule preview');
+    expect(document.querySelector<HTMLElement>('.schedule-search-limit')?.hidden).toBe(true);
     click('Published'); await settle();
     expect(document.querySelectorAll('table')).toHaveLength(1);
     expect(document.querySelector('h2')?.textContent).toBe('Session schedule');
