@@ -7,6 +7,7 @@ import { isISODate } from '../../shared/domain/dates';
 import { defaultCutoverDate } from '../../shared/domain/schedule-rules';
 import { AuthService, makeGoogleAuth } from '../services/AuthService';
 import { Database, makeDatabase } from '../services/Database';
+import { AfterResponse, makeAfterResponse } from '../services/AfterResponse';
 import { Clock } from '../services/Clock';
 import { IdGenerator } from '../services/IdGenerator';
 import { EmailService, makeResendEmail } from '../services/EmailService';
@@ -36,7 +37,7 @@ instantMilliseconds('2000-01-01', '12:00', applicationTimeZone);
 
 // Authentication caches only public signing keys. Users/roles always come from D1.
 const verifiers = new Map<string, ReturnType<typeof makeGoogleAuth>>();
-export function liveServices(env: Bindings, authentication?: ReturnType<typeof makeGoogleAuth>) {
+export function liveServices(env: Bindings, authentication: ReturnType<typeof makeGoogleAuth> | undefined, context: ExecutionContext) {
   let verifier = verifiers.get(env.OAUTH_CLIENT_ID);
   if (!verifier && !authentication) {
     verifier = makeGoogleAuth({ audience: env.OAUTH_CLIENT_ID, fetch, now: () => Date.now() });
@@ -44,7 +45,7 @@ export function liveServices(env: Bindings, authentication?: ReturnType<typeof m
   }
   return Context.mergeAll(
     synchronizationServices(env), Context.make(SynchronizationJobs, synchronizationJobs(env)), Context.make(AuthService, authentication ?? verifier!),
-    Context.make(EmailService, emailService(env)),
+    Context.make(EmailService, emailService(env)), Context.make(AfterResponse, makeAfterResponse(context)),
   );
 }
 

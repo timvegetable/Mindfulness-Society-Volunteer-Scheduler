@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import worker from '../../src/worker';
+import { executionContext } from '../helpers/execution';
 import type { Bindings } from '../../src/worker/runtime/live';
 import { createApplication, addPublishedFixture } from '../helpers/application';
 import type { Application } from '../helpers/application';
@@ -27,7 +28,7 @@ async function setup() {
       : { operation, payload: {}, credential: actor, expectedRevision: dataRevision, idempotencyKey: `calendar-${++sequence}` };
     return JSON.parse(await app.rawRequest(raw)) as { ok: boolean; data?: Record<string, unknown>; error?: { code: string } };
   }
-  const fetchFeed = (token: string, method = 'GET') => worker.fetch(new Request(`https://scheduler.test/calendar/${token}.ics`, { method }), env);
+  const fetchFeed = (token: string, method = 'GET') => worker.fetch(new Request(`https://scheduler.test/calendar/${token}.ics`, { method }), env, executionContext());
   return { app, call, fetchFeed };
 }
 

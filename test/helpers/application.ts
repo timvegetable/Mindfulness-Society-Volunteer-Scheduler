@@ -9,6 +9,7 @@ import type { ResultOf } from '../../src/shared/api/schemas';
 import { applicationTimeZone } from '../../src/shared/domain/models';
 import { Database } from '../../src/worker/services/Database';
 import { AuthService } from '../../src/worker/services/AuthService';
+import { AfterResponse } from '../../src/worker/services/AfterResponse';
 import { Clock } from '../../src/worker/services/Clock';
 import { IdGenerator } from '../../src/worker/services/IdGenerator';
 import { EmailService } from '../../src/worker/services/EmailService';
@@ -47,13 +48,20 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
   let fetchFails = options.fetchFails ?? false;
   let emailFails = options.emailFails ?? false;
   let config: Partial<AppConfig> = options.config ?? {};
+  // Work deferred until after the response, like `waitUntil`: settled before `request` returns unless held.
+  const background: Array<Promise<unknown>> = [];
+  let holdBackground = false;
+  let emailGate: Promise<void> | null = null;
+  const settleBackground = async () => { await Promise.all(background.splice(0)); };
   const layer = Layer.mergeAll(
+    Layer.succeed(AfterResponse, { run: work => Effect.sync(() => { background.push(Effect.runPromise(work.pipe(Effect.provide(layer)))); }) }),
     Layer.succeed(Database, local.service),
     Layer.succeed(AuthService, { verify: credential => Object.hasOwn(emails, credential)
       ? Effect.succeed({ email: emails[credential as Actor], expiresAt: Math.floor(now.getTime() / 1000) + 3600 })
       : Effect.fail(new AppError('UNAUTHORIZED', 'Invalid test credential.')) }),
     Layer.succeed(Clock, { now: Effect.sync(() => new Date(now)) }), sequentialIds('workflow'),
     Layer.succeed(EmailService, { send: message => Effect.gen(function* () {
+      if (emailGate) {yield* Effect.promise(() => emailGate!);}
       notifications.push(message);
       if (emailFails) {yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synthetic email failure.'));}
     }) }),
@@ -64,7 +72,9 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
     }) }),
   );
   async function rawRequest(raw: unknown): Promise<string> {
-    return Effect.runPromise(dispatchResponse(raw, { ...testConfig, ...config }).pipe(Effect.provide(layer)));
+    const response = await Effect.runPromise(dispatchResponse(raw, { ...testConfig, ...config }).pipe(Effect.provide(layer)));
+    if (!holdBackground) {await settleBackground();}
+    return response;
   }
   async function request<O extends Operation>(operation: O, payload: unknown = {}, actor: Actor = 'admin', metadata: { expectedRevision?: number; idempotencyKey?: string } = {}): Promise<ApiResult<O>> {
     const revision = (await Effect.runPromise(local.service.read)).dataRevision;
@@ -73,7 +83,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
       : { operation, payload, credential: actor, ...metadata };
     return JSON.parse(await rawRequest(raw)) as ApiResult<O>;
   }
-  return { ...local, layer, setConfig: (value: Partial<AppConfig>) => { config = { ...config, ...value }; }, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, setEmailFails: (value: boolean) => { emailFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };
+  return { ...local, layer, settleBackground, setBackgroundHeld: (value: boolean) => { holdBackground = value; }, setEmailGate: (value: Promise<void> | null) => { emailGate = value; }, setConfig: (value: Partial<AppConfig>) => { config = { ...config, ...value }; }, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, setEmailFails: (value: boolean) => { emailFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };
 }
 export type Application = Awaited<ReturnType<typeof createApplication>>;
 

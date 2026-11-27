@@ -103,6 +103,23 @@ describe('schedule change emails', () => {
     expect(changeEmails(app)).toHaveLength(4);
   });
 
+  it('answers the publish before any email is sent, and the emails follow once the provider responds', async () => {
+    const app = await application();
+    await publishedWithAlexUnavailable(app, true);
+    let release!: () => void;
+    app.setEmailGate(new Promise<void>(resolve => { release = resolve; }));
+    app.setBackgroundHeld(true);
+    // The provider never answers until released; a publish that waited for it would hang here.
+    const published = success(await publishProposal(app));
+    expect(published.run!.outputRevision).toBe(2);
+    expect(changeEmails(app)).toEqual([]);
+    expect(success(await app.request('admin.schedule.emails.read')).delivery).toEqual({ scheduleRevision: 2, sent: 0, pending: 2, failed: [] });
+    release();
+    await app.settleBackground();
+    expect(changeEmails(app)).toHaveLength(2);
+    expect(success(await app.request('admin.schedule.emails.read')).delivery).toEqual({ scheduleRevision: 2, sent: 2, pending: 0, failed: [] });
+  });
+
   it('ignores the result of an older attempt that finishes after a newer one succeeded', async () => {
     const app = await application({ emailFails: true });
     await publishedWithAlexUnavailable(app, true);

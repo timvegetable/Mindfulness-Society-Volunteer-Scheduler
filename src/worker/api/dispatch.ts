@@ -13,6 +13,7 @@ import { Clock } from '../services/Clock';
 import { EmailService } from '../services/EmailService';
 import { scheduleChangeEmails, volunteerNotification } from '../notifications';
 import { deliverScheduleChangeEmails } from '../scheduleChangeDelivery';
+import { AfterResponse } from '../services/AfterResponse';
 import { canUseCenter, policies } from './policies';
 import { handleOperation } from './handlers';
 import type { AppConfig } from '../config';
@@ -118,8 +119,13 @@ export function dispatch(raw: unknown, config: AppConfig) {
         yield* email.send(notification);
       }
     }).pipe(Effect.catchCause(() => Effect.logError('Administrative notification failed after the mutation committed.')));
-    // The first bounded batch goes out now; maintenance deliveries send the rest and retry failures.
-    if (changeEmails.length) {yield* deliverScheduleChangeEmails.pipe(Effect.catchCause(() => Effect.logError('Schedule change email delivery failed after the publication committed.')));}
+    // The first bounded batch goes out after the response, so a slow provider never delays the administrator;
+    // maintenance deliveries send the rest and retry failures.
+    if (changeEmails.length) {
+      const services = yield* Effect.context<Database | Clock | EmailService>();
+      yield* (yield* AfterResponse).run(deliverScheduleChangeEmails.pipe(Effect.provideContext(services), Effect.asVoid,
+        Effect.catchCause(() => Effect.logError('Schedule change email delivery failed after the publication committed.'))));
+    }
     return response;
   });
 }
