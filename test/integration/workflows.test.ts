@@ -20,7 +20,7 @@ const payloads: Record<Operation, unknown> = {
   'volunteer.availability.exception.create': { date: '2026-10-06', kind: 'unavailable', start: '10:00', end: '11:00', timeZone: interval.timeZone },
   'volunteer.assignment.cancel': { assignmentId: 'assignment-1' },
   'volunteer.calendar.read': {}, 'volunteer.calendar.enable': {}, 'volunteer.calendar.reset': {}, 'volunteer.calendar.disable': {},
-  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': { schedulingInputRevision: 0, publishedRevision: 1, assignments: [{ sessionId: 'session-1', volunteerIds: ['volunteer-1'] }] }, 'admin.schedule.emails.read': {},
+  'admin.schedule.read': {}, 'admin.schedule.preview': {}, 'admin.schedule.rerun': { schedulingInputRevision: 0, publishedRevision: 1, cutoverDate: '2027-01-01', assignments: [{ sessionId: 'session-1', volunteerIds: ['volunteer-1'] }] }, 'admin.schedule.emails.read': {},
   'admin.schedule.revisions': {}, 'admin.schedule.restore.preview': { outputRevision: 1 }, 'admin.schedule.restore': { outputRevision: 1, schedulingInputRevision: 0, publishedRevision: 2, plan: 'unreviewed' },
   'admin.import.whenIsGood.preview': {},
   'admin.import.whenIsGood.promote': {},
