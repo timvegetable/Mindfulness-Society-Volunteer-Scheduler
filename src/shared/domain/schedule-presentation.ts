@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { isISODate } from './dates';
 import type { Session, Weekday } from './models';
+import type { RuleName } from './schedule-rules';
 
 export interface ScheduleOccurrence {
   session: Session;
@@ -90,3 +91,17 @@ export function groupWeeklyScheduleRows(rows: ReadonlyArray<ScheduleOccurrence>)
 
   return result.sort((left, right) => left.index - right.index).map(({ row }) => row);
 }
+
+/** Why a volunteer cannot be placed in a session, finishing the sentence "<volunteer> …". */
+export const ruleDescriptions: Record<RuleName, string> = {
+  'not-schedulable': 'is proposed for a session that cannot be staffed any more',
+  'duplicate': 'is assigned to this session twice',
+  'over-staffed': 'is one more than this session needs',
+  'ineligible': 'is not eligible to volunteer',
+  'unavailable': 'is not available for the whole session',
+  'overlap': 'is also assigned to an overlapping session',
+  'travel-buffer': 'does not have enough travel time from another session',
+  'rank-3-pair': 'would be paired with another rank-3 volunteer',
+  'weekly-ceiling': 'would have more than 3 sessions that week',
+  'frozen-dropped': 'has a kept assignment that this schedule removes',
+};

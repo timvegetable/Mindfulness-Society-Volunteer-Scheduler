@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { flattenAssignments, groupAssignments, proposeSchedule, reviewProposal, schedulingInputs } from '../../src/shared/domain/schedule-proposal';
+import type { RuleSettings } from '../../src/shared/domain/schedule-rules';
+import { generateSchedule } from '../../src/shared/domain/scheduler';
+import { emptySnapshot } from '../../src/shared/domain/models';
+import type { ProposedAssignment, Session, Snapshot, Volunteer, Weekday } from '../../src/shared/domain/models';
+
+const zone = 'America/New_York';
+const cutoverDate = '2027-01-01';
+// Wednesday 2027-01-06 11:15 in New York: Monday's and Tuesday's sessions have started.
+const midweek: RuleSettings = { now: '2027-01-06T16:15:00Z', cutoverDate };
+const volunteer = (id: string, readinessRank = 1, extra: Partial<Volunteer> = {}): Volunteer => ({ id, name: id, email: `${id}@example.test`, lifecycleStatus: 'active', interviewStatus: 'complete', readinessRank, ...extra });
+const session = (id: string, date: string, start = '10:00', end = '11:00', extra: Partial<Session> = {}): Session => ({
+  id, kind: 'center', centerId: 'c1', title: 'Center', date, start, end, timeZone: zone, requiredStaffCount: 1, status: 'locked', ...extra });
+const pair = (sessionId: string, volunteerId: string): ProposedAssignment => ({ sessionId, volunteerId });
+function snapshot(volunteers: Array<Volunteer>, sessions: Array<Session>): Snapshot {
+  const weekdays: Array<Weekday> = [1, 2, 3, 4, 5, 6, 7];
+  return { ...emptySnapshot(), volunteers, sessions, recurringAvailability: volunteers.flatMap(v => weekdays.map(weekday => ({
+    id: `availability-${v.id}-${weekday}`, volunteerId: v.id, weekday, start: '08:00', end: '20:00', timeZone: zone }))) };
+}
+function publish(input: Snapshot, assignments: Array<ProposedAssignment>): Snapshot {
+  input.schedulingRuns = [{ id: 'run', inputRevision: 0, outputRevision: 4, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] }];
+  input.assignments = assignments.map((assignment, index) => ({ id: `published-${index}`, ...assignment, scheduleRevision: 4, status: 'assigned' }));
+  return input;
+}
+const away = (id: string, volunteerId: string, date: string) => ({ id, volunteerId, date, kind: 'unavailable' as const, start: '08:00', end: '20:00', timeZone: zone });
+
+/** A busy snapshot: started and upcoming sessions on both sides of the cutover, with every kind of noise the inputs must drop. */
+function busy(): Snapshot {
+  const sessions = [
+    session('old', '2026-11-02'), session('early', '2026-12-28'), session('early-class', '2026-12-29', '10:00', '11:00', { kind: 'univ100', centerId: null, status: 'confirmed' }),
+    session('mon', '2027-01-04'), session('tue', '2027-01-05', '10:00', '11:00', { centerId: 'c2' }), session('wed', '2027-01-06', '13:00', '14:00', { requiredStaffCount: 2 }),
+    session('thu', '2027-01-07'), session('next-week', '2027-01-11'), session('cancelled', '2027-01-08', '10:00', '11:00', { status: 'cancelled' }),
+    session('proposed', '2027-01-08', '12:00', '13:00', { status: 'proposed' }),
+  ];
+  const input = snapshot([volunteer('a', 1), volunteer('b', 2), volunteer('c', 3), volunteer('d', 3), volunteer('gone', 1, { lifecycleStatus: 'inactive' }), volunteer('new', 1, { interviewStatus: 'incomplete' })], sessions);
+  input.availabilityExceptions = [away('long-ago', 'a', '2026-11-02'), away('this-week', 'b', '2027-01-07'), away('later', 'c', '2027-01-11')];
+  return publish(input, [pair('old', 'a'), pair('mon', 'a'), pair('tue', 'a'), pair('wed', 'b'), pair('thu', 'gone'), pair('early', 'a'), pair('cancelled', 'b')]);
+}
+
+describe('scheduling inputs and the browser proposal', () => {
+  it('proposes what the server allocator would, from inputs that survive a JSON round trip', () => {
+    const input = busy();
+    // A real JSON round trip, which structuredClone would not prove (it keeps undefined and other non-JSON values).
+    // oxlint-disable-next-line unicorn/prefer-structured-clone -- The inputs travel as JSON.
+    const inputs = JSON.parse(JSON.stringify(schedulingInputs(input, midweek))) as ReturnType<typeof schedulingInputs>;
+    expect(proposeSchedule(inputs)).toEqual(generateSchedule(input, midweek.now, cutoverDate));
+  });
+  it('proposes the same schedule before the cutover as the server allocator', () => {
+    const input = busy();
+    const early = { now: '2026-12-20T12:00:00Z', cutoverDate };
+    expect(proposeSchedule(schedulingInputs(input, early))).toEqual(generateSchedule(input, early.now, cutoverDate));
+  });
+  it('carries only the inputs a proposal needs, bounded by this week onward', () => {
+    const inputs = schedulingInputs(busy(), midweek);
+    expect(inputs).toMatchObject({ now: midweek.now, cutoverDate, publishedRevision: 4 });
+    expect(inputs.sessions.map(item => item.id)).toEqual(['mon', 'tue', 'wed', 'thu', 'next-week', 'proposed']);
+    expect(inputs.volunteers.map(item => item.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(new Set(inputs.recurringAvailability.map(row => row.volunteerId))).toEqual(new Set(['a', 'b', 'c', 'd']));
+    expect(inputs.availabilityExceptions.map(row => row.id)).toEqual(['this-week', 'later']);
+    expect(inputs.published).toEqual([pair('mon', 'a'), pair('tue', 'a'), pair('wed', 'b'), pair('thu', 'gone')]);
+  });
+  it('has no published revision before the first publication', () => {
+    const inputs = schedulingInputs(snapshot([volunteer('a')], [session('mon', '2027-01-11')]), midweek);
+    expect(inputs).toMatchObject({ publishedRevision: 0, published: [] });
+  });
+  it('round-trips assignments through the compact grouped form in session order', () => {
+    const pairs = [pair('s2', 'b'), pair('s1', 'a'), pair('s2', 'a')];
+    expect(groupAssignments(pairs)).toEqual([{ sessionId: 's2', volunteerIds: ['b', 'a'] }, { sessionId: 's1', volunteerIds: ['a'] }]);
+    expect(flattenAssignments(groupAssignments(pairs))).toEqual([pair('s2', 'b'), pair('s2', 'a'), pair('s1', 'a')]);
+  });
+});
+
+const week = () => snapshot([volunteer('a'), volunteer('b'), volunteer('c', 3)], [session('first', '2027-01-11'), session('second', '2027-01-12', '10:00', '11:00', { requiredStaffCount: 2 })]);
+const review = (input: Snapshot, proposed: Array<ProposedAssignment>, at = midweek) => reviewProposal(input, at, proposed);
+
+describe('reviewing a proposal for publication', () => {
+  it('accepts a valid proposal and derives backups and shortfalls from it', () => {
+    const result = review(week(), [pair('first', 'b'), pair('second', 'a')]);
+    expect(result.violations).toEqual([]);
+    expect(result.accepted).toEqual([pair('first', 'b'), pair('second', 'a')]);
+    expect(result.derived).toEqual({
+      backups: [{ sessionId: 'first', volunteerId: 'a', position: 1 }, { sessionId: 'first', volunteerId: 'c', position: 2 },
+        { sessionId: 'second', volunteerId: 'b', position: 1 }, { sessionId: 'second', volunteerId: 'c', position: 2 }],
+      shortfalls: [{ sessionId: 'second', required: 2, assigned: 1, missing: 1 }] });
+  });
+  it('quietly drops assignments for sessions that started since the preview', () => {
+    const input = busy();
+    const result = review(input, [pair('mon', 'a'), pair('tue', 'a'), pair('wed', 'b'), pair('thu', 'a')]);
+    expect(result.dropped).toEqual([pair('mon', 'a'), pair('tue', 'a')]);
+    expect(result.accepted).toEqual([pair('wed', 'b'), pair('thu', 'a')]);
+    expect(result.violations).toEqual([]);
+  });
+  it('lists every hard-rule violation and derives nothing', () => {
+    const input = week();
+    input.volunteers[2]!.interviewStatus = 'incomplete';
+    const result = review(input, [pair('first', 'c'), pair('first', 'a'), pair('second', 'a'), pair('second', 'a'), pair('nowhere', 'a')]);
+    expect(result.violations.map(violation => [violation.rule, violation.sessionId, violation.volunteerId])).toEqual([
+      ['ineligible', 'first', 'c'], ['over-staffed', 'first', 'c'], ['duplicate', 'second', 'a'], ['not-schedulable', 'nowhere', 'a']]);
+    expect(result.derived).toBeNull();
+  });
+  it('treats a cancelled session as a violation, not as one that started', () => {
+    const input = busy();
+    const result = review(input, [pair('wed', 'b'), pair('cancelled', 'b')]);
+    expect(result.dropped).toEqual([]);
+    expect(result.violations.map(violation => [violation.rule, violation.sessionId])).toContainEqual(['not-schedulable', 'cancelled']);
+  });
+});

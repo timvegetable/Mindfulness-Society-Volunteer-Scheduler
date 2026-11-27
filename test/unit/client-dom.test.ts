@@ -15,7 +15,7 @@ const assignment: ResultOf<'volunteer.dashboard'>['assignments'][number] = { id:
 const univAssignment = { ...assignment, id: 'a2', sessionId: univSession.id };
 const base = { dataRevision: 7, schedulingInputRevision: 2 };
 let callback: (response: { credential: string }) => void;
-let requests: Array<{ operation: string; expectedRevision?: number }>;
+let requests: Array<{ operation: string; expectedRevision?: number; payload?: unknown }>;
 let roles: Array<Role>;
 let confirmAnswer: boolean;
 let confirmMessage = '';
@@ -31,7 +31,11 @@ let adminVolunteers: Array<Volunteer>;
 let volunteerChanges: ResultOf<'admin.volunteer.read'>['changes'];
 let volunteerPages: Array<ResultOf<'admin.volunteer.history'>>;
 let adminSchedule: ResultOf<'admin.schedule.read'> | undefined;
-let previewOutput: ResultOf<'admin.schedule.preview'>['output'] | undefined;
+/** What the fake server's preview returns beyond its defaults: the scheduling inputs the browser computes a proposal from. */
+let previewInputs: Partial<ResultOf<'admin.schedule.preview'>>;
+let rerunFailure: { code: string; message: string; details?: unknown } | undefined;
+const weeklyAvailability = (...volunteers: Array<Volunteer>) => volunteers.flatMap(item => [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ id: `r-${item.id}-${weekday}`, volunteerId: item.id, weekday: weekday as 1, start: '00:00', end: '23:59', timeZone: 'America/New_York' })));
+const unavailableOn = (volunteerId: string, ...dates: Array<string>) => dates.map(date => ({ id: `away-${volunteerId}-${date}`, volunteerId, date, kind: 'unavailable' as const, start: '00:00', end: '23:59', timeZone: 'America/New_York' }));
 const pendingParticipant = (id: string, name: string): ResultOf<'admin.sync.read'>['pending'][number] => ({
   id, name, email: `${id}@example.test`, intervals: [], reason: 'new', resolvable: true, present: true,
   firstSeenAt: '2026-10-13T12:00:00Z', lastSeenAt: '2026-10-13T12:00:00Z',
@@ -45,13 +49,14 @@ async function mount() {
   await startClient({ confirm: message => { confirmMessage = message; return confirmAnswer; }, prompt: () => '', fetch: async (input, init) => {
     if (input === '/client-config') {return new Response(JSON.stringify({ oauthClientId: configId, timeZone: 'America/New_York' }));}
     const body = JSON.parse(String(init?.body)) as { operation: string; expectedRevision?: number; payload?: { name?: string; email?: string; volunteerId?: string } }; requests.push(body);
+    if (body.operation === 'admin.schedule.rerun' && rerunFailure) {return new Response(JSON.stringify({ ok: false, error: rerunFailure }));}
     let data: unknown;
     if (body.operation === 'session.me') {data = { ...base, user: { id: 'u1', email: volunteer.email, roles, volunteerId: 'v1', centerIds: ['c1'], active: true }, centers: roles.includes('administrator') || roles.includes('center-contact') ? [center] : [] };}
     else if (body.operation === 'volunteer.dashboard') { await dashboardRead; data = { ...base, volunteer, assignments: [assignment], recurringAvailability: [], availabilityExceptions: [], sessions: [session, univSession], assignmentSessions: [session], centers: [sessionCenter], calendarEnabled: false, ...volunteerDashboardOverride }; }
     else if (body.operation === 'admin.schedule.read' || body.operation === 'admin.schedule.rerun') {data = adminSchedule ?? { ...base, run: null, assignments: [assignment], backups: [], shortfalls: [], sessions: [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }], volunteers: [volunteer], centers: [sessionCenter], stale: false };}
-    else if (body.operation === 'admin.schedule.preview') {data = { ...base, dataRevision: previewRevision,
+    else if (body.operation === 'admin.schedule.preview') {data = { ...base, dataRevision: previewRevision, now: '2026-09-01T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: 0,
       sessions: adminSchedule?.sessions ?? [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }],
-      output: previewOutput ?? { assignments: [{ sessionId: 's1', volunteerId: 'v1' }], backups: [], shortfalls: [] } };}
+      volunteers: [volunteer], recurringAvailability: weeklyAvailability(volunteer), availabilityExceptions: [], published: [], ...previewInputs };}
     else if (body.operation === 'center.candidate.read') {data = { ...base, centers: [center], candidates: [] };}
     else if (body.operation === 'admin.sync.read' || body.operation === 'admin.sync.now') {
       const status = { lastAttemptAt: '2026-10-13T12:00:00Z', lastSuccessAt: '2026-10-13T12:00:00Z', effectiveChangeAt: null, outcome: 'unchanged', diagnostic: null, participantCount: 1, matchedCount: 1, pendingCount: 0 };
@@ -73,7 +78,7 @@ async function mount() {
 beforeEach(() => {
   document.body.replaceChildren(); const app = document.createElement('div'); app.id = 'app'; document.body.append(app);
   requests = []; roles = ['volunteer']; confirmAnswer = false; confirmMessage = ''; previewRevision = 7; configId = 'fake.apps.googleusercontent.com'; initialized = 0; dashboardRead = undefined; volunteerDashboardOverride = undefined;
-  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewOutput = undefined;
+  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined;
   insightsGrid = [{ weekday: 1, start: '09:00', end: '10:00', count: 1, volunteers: [volunteer] }];
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
@@ -204,6 +209,29 @@ describe('client DOM behaviors', () => {
     click('Refresh preview'); await settle(); click('Publish schedule'); await settle();
     expect(requests.find(item => item.operation === 'admin.schedule.rerun')?.expectedRevision).toBe(7);
   });
+  it('publishes the proposal it computed from the preview inputs, with the revisions the preview read', async () => {
+    roles = ['administrator']; confirmAnswer = true;
+    previewInputs = { schedulingInputRevision: 5, publishedRevision: 3, volunteers: [volunteer, secondVolunteer], recurringAvailability: weeklyAvailability(volunteer, secondVolunteer),
+      availabilityExceptions: unavailableOn('v1', '2099-10-06') };
+    await signIn(); click('Preview schedule'); await settle(); click('Publish schedule'); await settle();
+    const publication = requests.find(item => item.operation === 'admin.schedule.rerun');
+    // Alice is away, so Bob takes the first of the three sessions that share the hour; he cannot also take the other two, which overlap it.
+    expect(publication?.payload).toEqual({ schedulingInputRevision: 5, publishedRevision: 3, assignments: [{ sessionId: 'legacy', volunteerIds: ['v2'] }] });
+  });
+  it('lists the scheduling rules a rejected publication broke', async () => {
+    roles = ['administrator']; confirmAnswer = true;
+    rerunFailure = { code: 'CONFLICT', message: 'The schedule breaks 2 scheduling rules. Review the list, then preview the schedule again.',
+      details: { violations: [{ rule: 'weekly-ceiling', sessionId: 's1', volunteerId: 'v1' }, { rule: 'overlap', sessionId: 's2', volunteerId: 'v1', otherSessionId: 's1' }], total: 3 } };
+    await signIn(); click('Preview schedule'); await settle(); click('Publish schedule'); await settle();
+    const items = [...document.querySelectorAll('.schedule-rejection li')].map(item => item.textContent);
+    expect(items).toEqual([
+      'Alice would have more than 3 sessions that week (Opal Senior Center · 2099-10-06 · 9:00 AM–10:00 AM).',
+      'Alice is also assigned to an overlapping session (Opal Senior Center · 2099-10-06 · 9:00 AM–10:00 AM, with Opal Senior Center · 2099-10-06 · 9:00 AM–10:00 AM).']);
+    expect(document.querySelector('.schedule-rejection')?.textContent).toContain('And 1 more.');
+    expect(document.querySelector('[role=alert]')?.textContent).toContain('The schedule breaks 2 scheduling rules');
+    click('Refresh preview'); await settle();
+    expect(document.querySelector<HTMLElement>('.schedule-rejection')?.hidden).toBe(true);
+  });
   it('groups published rows from published staffing and rebuilds preview groups from preview staffing', async () => {
     roles = ['administrator'];
     const sessions: ResultOf<'admin.schedule.read'>['sessions'] = ['2026-10-02', '2026-10-09', '2026-10-16'].map((date, index) => ({ ...session, id: `weekly-${index}`, date }));
@@ -212,7 +240,10 @@ describe('client DOM behaviors', () => {
       { id: `backup-b-${item.id}`, sessionId: item.id, volunteerId: 'v3', scheduleRevision: 1, position: 2, status: 'available' as const },
     ]);
     adminSchedule = { ...base, run: null, sessions, assignments: sessions.map(item => ({ id: `assignment-${item.id}`, sessionId: item.id, volunteerId: 'v1', scheduleRevision: 1, status: 'assigned' as const })), backups: publishedBackups, shortfalls: [], volunteers: [volunteer, secondVolunteer, thirdVolunteer], centers: [sessionCenter], stale: false };
-    previewOutput = { assignments: sessions.map((item, index) => ({ sessionId: item.id, volunteerId: index === 1 ? 'v2' : 'v1' })), backups: publishedBackups.map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position })), shortfalls: [] };
+    // Alice is away on the second date, so Bob replaces her there; everything else keeps its published staffing.
+    const people = { volunteers: [volunteer, secondVolunteer, thirdVolunteer], recurringAvailability: weeklyAvailability(volunteer, secondVolunteer, thirdVolunteer), publishedRevision: 1,
+      published: sessions.map(item => ({ sessionId: item.id, volunteerId: 'v1' })) };
+    previewInputs = { ...people, availabilityExceptions: unavailableOn('v1', '2026-10-09') };
     await signIn();
 
     expect(scheduleRows()).toHaveLength(1);
@@ -226,11 +257,8 @@ describe('client DOM behaviors', () => {
     expect(scheduleRows()).toHaveLength(1);
     expect(scheduleRows()[0]?.querySelector('details summary')?.textContent).toContain('3 dates');
 
-    previewOutput = {
-      assignments: sessions.map(item => ({ sessionId: item.id, volunteerId: 'v1' })),
-      backups: sessions.flatMap((item, index) => (index === 1 ? ['v3', 'v2'] : ['v2', 'v3']).map((volunteerId, position) => ({ sessionId: item.id, volunteerId, position: position + 1 }))),
-      shortfalls: [],
-    };
+    // Only the backups differ now: Bob is away on the second date, so Cara alone backs it up.
+    previewInputs = { ...people, availabilityExceptions: unavailableOn('v2', '2026-10-09') };
     click('Refresh preview'); await settle(); click('Preview'); await settle();
     expect(scheduleRows()).toHaveLength(3);
     click('Published'); await settle();
@@ -240,7 +268,8 @@ describe('client DOM behaviors', () => {
     roles = ['administrator']; confirmAnswer = true;
     const sessions = ['2026-10-02', '2026-10-09', '2026-10-16'].map((date, i) => ({ ...session, id: `diff-${i}`, date }));
     adminSchedule = { ...base, run: null, sessions, assignments: sessions.map(item => ({ ...assignment, id: `a-${item.id}`, sessionId: item.id })), backups: [], shortfalls: [], volunteers: [volunteer], centers: [sessionCenter], stale: false };
-    previewOutput = { assignments: [], backups: [], shortfalls: [] };
+    // Alice is away on every date and no one else is available, so the preview empties the schedule.
+    previewInputs = { publishedRevision: 1, published: sessions.map(item => ({ sessionId: item.id, volunteerId: 'v1' })), availabilityExceptions: unavailableOn('v1', ...sessions.map(item => item.date)) };
     await signIn(); click('Preview schedule'); await settle();
     expect(document.querySelector('.schedule-segments button[aria-pressed="true"]')?.textContent).toBe('Changes · 1');
     expect(document.querySelector('.schedule-change-summary')?.textContent).toContain('3 dates now unfilled');

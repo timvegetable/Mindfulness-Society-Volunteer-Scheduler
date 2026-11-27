@@ -145,7 +145,8 @@ CREATE TABLE scheduling_runs (
   assignment_ids TEXT NOT NULL DEFAULT '[]',
   backup_ids TEXT NOT NULL DEFAULT '[]',
   shortfalls TEXT NOT NULL DEFAULT '[]',
-  diagnostic TEXT
+  diagnostic TEXT,
+  published_by TEXT
 );
 
 CREATE TABLE assignments (

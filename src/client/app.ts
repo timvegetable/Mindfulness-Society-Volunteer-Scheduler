@@ -2,10 +2,13 @@ import { compareSchedule } from '../shared/domain/schedule-diff';
 import { ApiClient, ApiError } from './api';
 import type { Candidate, Session, Volunteer, VolunteerChangeKind } from '../shared/domain/models';
 import { formatSessionTitle } from '../shared/domain/session-label';
-import { groupWeeklyScheduleRows } from '../shared/domain/schedule-presentation';
+import { groupWeeklyScheduleRows, ruleDescriptions } from '../shared/domain/schedule-presentation';
+import { proposeSchedule, publicationRequest } from '../shared/domain/schedule-proposal';
 import type { GroupedScheduleRow, ScheduleOccurrence } from '../shared/domain/schedule-presentation';
 import { instantMilliseconds, sessionsStartingAfter } from '../shared/domain/availability';
+import { RuleViolationsSchema } from '../shared/api/schemas';
 import type { ResultOf } from '../shared/api/schemas';
+import { Schema } from 'effect';
 
 declare global {
   interface Window { google?: { accounts: { id: { initialize(options: { client_id: string; callback: (response: { credential: string }) => void }): void; renderButton(element: HTMLElement, options: Record<string, unknown>): void; disableAutoSelect(): void } } } }
@@ -546,7 +549,31 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>) {
   const staleNotice = el('p', 'Sessions or availability changed. Preview the updated schedule before publishing.', 'notice');
   if (data.stale) {schedule.append(staleNotice);}
   const scheduleArea = el('div'); let previewRevision: number | undefined;
-  const publish = button('Publish schedule', async () => { if (previewRevision === undefined) {return;} if (!confirmAction('Publish this reviewed schedule? This creates a new published schedule.')) {return;} await api.call('admin.schedule.rerun', {}, previewRevision); await refreshView('schedule', 'The reviewed schedule has been published.', '.schedule-toolbar button'); }); publish.disabled = true; publish.hidden = true;
+  let reviewed: { preview: ResultOf<'admin.schedule.preview'>; proposal: ReturnType<typeof proposeSchedule> } | undefined;
+  const rejection = el('div', '', 'notice schedule-rejection'); rejection.hidden = true; rejection.setAttribute('role', 'alert');
+  /** Lists the hard rules a rejected publication broke, naming the volunteer and session of each. */
+  function showRejection(error: unknown) {
+    const listed = error instanceof ApiError && error.code === 'CONFLICT' ? Schema.decodeUnknownOption(RuleViolationsSchema)(error.details) : undefined;
+    if (!reviewed || !listed || listed._tag !== 'Some') {return;}
+    const { preview } = reviewed;
+    const items = listed.value.violations.map(violation => {
+      const session = preview.sessions.find(item => item.id === violation.sessionId);
+      const other = preview.sessions.find(item => item.id === violation.otherSessionId);
+      const volunteer = preview.volunteers.find(item => item.id === violation.volunteerId)?.name ?? 'A volunteer';
+      const gone = 'a session that no longer exists';
+      return el('li', `${volunteer} ${ruleDescriptions[violation.rule]} (${session ? sessionText(session, data.centers) : gone}${other ? `, with ${sessionText(other, data.centers)}` : ''}).`);
+    });
+    const more = listed.value.total - items.length;
+    rejection.replaceChildren(el('strong', 'This schedule was not published because it breaks scheduling rules. Preview the schedule again.'), append(el('ul'), ...items), ...(more > 0 ? [el('p', `And ${more} more.`)] : []));
+    rejection.hidden = false;
+  }
+  const publish = button('Publish schedule', async () => {
+    if (previewRevision === undefined || !reviewed) {return;}
+    if (!confirmAction('Publish this reviewed schedule? This creates a new published schedule.')) {return;}
+    try { await api.call('admin.schedule.rerun', publicationRequest(reviewed.preview, reviewed.proposal.assignments), previewRevision); }
+    catch (error) { showRejection(error); throw error; }
+    await refreshView('schedule', 'The reviewed schedule has been published.', '.schedule-toolbar button');
+  }); publish.disabled = true; publish.hidden = true;
   const publishedOccurrences = scheduleOccurrences(data.sessions, data.assignments, data.backups);
   let previewOccurrences: Array<ScheduleOccurrence> | undefined;
   let comparison: ReturnType<typeof compareSchedule> | undefined;
@@ -564,11 +591,14 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>) {
   const previewButton = button('Preview schedule', async () => {
     const preview = await api.call('admin.schedule.preview', {});
     if (preview.dataRevision !== data.dataRevision) {throw new ApiError('STALE_REVISION', 'Reload the schedule and review a new preview.');}
+    // The browser computes the proposal from the inputs; the server checks it again when it is published.
+    const proposal = proposeSchedule(preview);
+    reviewed = { preview, proposal }; rejection.hidden = true;
     content.dataset.reviewing = 'true';
     previewRevision = preview.dataRevision;
-    const previewSessions = preview.sessions.filter(session => session.status !== 'cancelled');
+    const previewSessions = sessionsStartingAfter(preview.sessions, Date.parse(preview.now)).filter(session => session.status !== 'cancelled');
     const previewSessionIds = new Set(previewSessions.map(session => session.id));
-    previewOccurrences = scheduleOccurrences(previewSessions, preview.output.assignments, preview.output.backups);
+    previewOccurrences = scheduleOccurrences(previewSessions, proposal.assignments, proposal.backups);
     const comparablePublished = publishedOccurrences.filter(row => previewSessionIds.has(row.session.id));
     comparison = compareSchedule(comparablePublished, previewOccurrences);
     mode = comparison.changedDates ? 'Changes' : 'Preview';
@@ -576,7 +606,7 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>) {
     comparisonBar.hidden = false; publish.disabled = false; publish.hidden = false;
     renderMode();
   });
-  toolbar.append(append(el('div', '', 'actions'), previewButton, publish)); schedule.append(comparisonBar, scheduleArea);
+  toolbar.append(append(el('div', '', 'actions'), previewButton, publish)); schedule.append(rejection, comparisonBar, scheduleArea);
   function occurrenceTable(rows: ReadonlyArray<ScheduleOccurrence>, published: boolean) {
     return table(published ? ['Session', 'Status', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'] : ['Session', 'Assigned volunteers', 'Backups (in order)', 'Unfilled'], groupWeeklyScheduleRows(rows).map(group => {
       const occurrence = group.occurrences[0]!;

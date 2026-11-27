@@ -1,0 +1,90 @@
+import { Temporal } from '@js-temporal/polyfill';
+import { eligibleVolunteer } from './availability';
+import { applicationTimeZone, emptySnapshot } from './models';
+import type { AvailabilityException, ProposedAssignment, RecurringInterval, ScheduleOutput, Session, Snapshot, Volunteer } from './models';
+import { checkSchedule, scheduleModel } from './schedule-rules';
+import type { RuleSettings, Violation } from './schedule-rules';
+import { currentAssignments, currentRun, deriveSchedule, generateSchedule } from './scheduler';
+
+/**
+ * Everything the administrator's browser needs to propose a schedule: the sessions from the start of the current
+ * New York week (earlier ones cannot affect a proposal), eligible volunteers with their availability, and the
+ * assignments of the current published schedule. `now` and `cutoverDate` are the server's, so every browser
+ * evaluates the same rules at the same instant.
+ */
+export interface SchedulingInputs extends RuleSettings {
+  /** Output revision of the published schedule these inputs were read from, or 0 before the first publication. */
+  publishedRevision: number;
+  sessions: ReadonlyArray<Session>;
+  volunteers: ReadonlyArray<Volunteer>;
+  recurringAvailability: ReadonlyArray<RecurringInterval>;
+  availabilityExceptions: ReadonlyArray<AvailabilityException>;
+  published: ReadonlyArray<ProposedAssignment>;
+}
+
+export function schedulingInputs(snapshot: Snapshot, settings: RuleSettings): SchedulingInputs {
+  const today = Temporal.Instant.from(settings.now).toZonedDateTimeISO(applicationTimeZone).toPlainDate();
+  const weekStart = today.subtract({ days: today.dayOfWeek - 1 }).toString();
+  const sessions = snapshot.sessions.filter(session => session.status !== 'cancelled' && session.date >= weekStart);
+  const sessionIds = new Set(sessions.map(session => session.id));
+  const volunteers = snapshot.volunteers.filter(eligibleVolunteer);
+  const volunteerIds = new Set(volunteers.map(volunteer => volunteer.id));
+  return {
+    ...settings,
+    publishedRevision: currentRun(snapshot)?.outputRevision ?? 0,
+    sessions, volunteers,
+    recurringAvailability: snapshot.recurringAvailability.filter(row => volunteerIds.has(row.volunteerId)),
+    availabilityExceptions: snapshot.availabilityExceptions.filter(row => volunteerIds.has(row.volunteerId) && row.date >= weekStart),
+    published: currentAssignments(snapshot).filter(row => row.status === 'assigned' && sessionIds.has(row.sessionId))
+      .map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })),
+  };
+}
+
+/** The proposal the browser makes from the preview inputs; the seed allocator until the optimizing search replaces it. */
+export function proposeSchedule(inputs: SchedulingInputs): ScheduleOutput {
+  const snapshot: Snapshot = { ...emptySnapshot(), sessions: [...inputs.sessions], volunteers: [...inputs.volunteers],
+    recurringAvailability: [...inputs.recurringAvailability], availabilityExceptions: [...inputs.availabilityExceptions] };
+  if (inputs.publishedRevision > 0) {
+    snapshot.schedulingRuns = [{ id: 'published', inputRevision: 0, outputRevision: inputs.publishedRevision, status: 'completed', assignmentIds: [], backupIds: [], shortfalls: [] }];
+    snapshot.assignments = inputs.published.map((row, index) => ({ id: `published-${index}`, ...row, scheduleRevision: inputs.publishedRevision, status: 'assigned' }));
+  }
+  return generateSchedule(snapshot, inputs.now, inputs.cutoverDate);
+}
+
+/** Assignments grouped by session in first-seen order, which keeps a publish request well inside the 64 KiB limit. */
+export function groupAssignments(assignments: ReadonlyArray<ProposedAssignment>): Array<{ sessionId: string; volunteerIds: Array<string> }> {
+  const groups = new Map<string, Array<string>>();
+  for (const { sessionId, volunteerId } of assignments) {groups.set(sessionId, [...groups.get(sessionId) ?? [], volunteerId]);}
+  return [...groups].map(([sessionId, volunteerIds]) => ({ sessionId, volunteerIds }));
+}
+export function flattenAssignments(groups: ReadonlyArray<{ sessionId: string; volunteerIds: ReadonlyArray<string> }>): Array<ProposedAssignment> {
+  return groups.flatMap(({ sessionId, volunteerIds }) => volunteerIds.map(volunteerId => ({ sessionId, volunteerId })));
+}
+
+/** The outcome of checking a proposal against the data as it is now. */
+export interface ProposalReview {
+  /** Proposed assignments for sessions that are still upcoming. */
+  accepted: Array<ProposedAssignment>;
+  /** Proposed assignments for sessions that have started since the preview; these are left out without complaint. */
+  dropped: Array<ProposedAssignment>;
+  violations: Array<Violation>;
+  /** Backups and shortfalls of the accepted assignments; null when there are violations. */
+  derived: Pick<ScheduleOutput, 'backups' | 'shortfalls'> | null;
+}
+
+/**
+ * The one check every publication passes, whether from a preview or a restore: sessions that have started are
+ * dropped, every hard rule is checked on the rest, and backups and shortfalls are derived from what is accepted.
+ */
+export function reviewProposal(snapshot: Snapshot, settings: RuleSettings, proposed: ReadonlyArray<ProposedAssignment>): ProposalReview {
+  const model = scheduleModel(snapshot, settings);
+  const accepted = proposed.filter(assignment => !model.hasStarted(assignment.sessionId));
+  const dropped = proposed.filter(assignment => model.hasStarted(assignment.sessionId));
+  const violations = checkSchedule(model, accepted);
+  return { accepted, dropped, violations, derived: violations.length ? null : deriveSchedule(snapshot, model, accepted) };
+}
+
+/** The request that publishes `assignments` as proposed from `preview`, which fences it on what the preview read. */
+export function publicationRequest(preview: { schedulingInputRevision: number; publishedRevision: number }, assignments: ReadonlyArray<ProposedAssignment>) {
+  return { schedulingInputRevision: preview.schedulingInputRevision, publishedRevision: preview.publishedRevision, assignments: groupAssignments(assignments) };
+}

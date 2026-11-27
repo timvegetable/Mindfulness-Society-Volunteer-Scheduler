@@ -77,7 +77,7 @@ export function cancelAssignment(ctx: HandlerContext, input: { assignmentId: str
       kind: 'unavailable', start: session.start, end: session.end, timeZone: ctx.config.timeZone,
       reason: input.reason ?? null, updatedAt: ctx.now.toISOString() };
     ctx.state.availabilityExceptions.push(exception);
-    const choice = selectBackup(ctx.state, session);
+    const choice = selectBackup(ctx.state, session, { now: ctx.now.toISOString(), cutoverDate: ctx.config.scheduleCutoverDate });
     for (const skipped of choice.skipped) {
       const row = ctx.state.backups.find((item) => item.id === skipped.id);
       if (row) {row.status = 'skipped';}

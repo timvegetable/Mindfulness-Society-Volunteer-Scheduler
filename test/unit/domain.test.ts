@@ -139,11 +139,13 @@ describe('deterministic scheduler', () => {
       { sessionId: 's2', volunteerId: 'c', position: 1 }, { sessionId: 's2', volunteerId: 'a', position: 2 },
     ]);
   });
-  it('preserves continuity within the same rank, but rank has priority', () => {
+  it('keeps a published assignment before the cutover whatever the rank, and refills it only when it is no longer valid', () => {
     const input = publish(snapshot([volunteer('a'), volunteer('b')]));
     input.assignments[0]!.volunteerId = 'b';
     expect(generateSchedule(input, now).assignments[0]!.volunteerId).toBe('b');
     input.volunteers[1]!.readinessRank = 2;
+    expect(generateSchedule(input, now).assignments[0]!.volunteerId).toBe('b');
+    input.volunteers[1]!.lifecycleStatus = 'inactive';
     expect(generateSchedule(input, now).assignments[0]!.volunteerId).toBe('a');
   });
   it.each([0, 1, 2])('fills requested staff count %i', (count) => expect(generateSchedule(snapshot(undefined, [session('s1', count)]), now).assignments).toHaveLength(count));
@@ -188,7 +190,7 @@ describe('backup re-evaluation', () => {
     input.volunteers[1]!.lifecycleStatus = 'inactive';
     input.assignments[0]!.status = 'cancelled';
     input.backups = ['b', 'c', 'd'].map((id, index) => ({ id: `backup-${id}`, sessionId: 's1', volunteerId: id, scheduleRevision: 1, position: index + 1, status: 'available' }));
-    const result = selectBackup(input, session());
+    const result = selectBackup(input, session(), { now, cutoverDate: '2027-01-01' });
     expect(result.selected?.volunteerId).toBe('c');
     expect(result.skipped.map((b) => b.volunteerId)).toEqual(['b']);
     expect(result.remaining.map((b) => [b.volunteerId, b.position])).toEqual([['d', 1]]);
@@ -199,8 +201,8 @@ describe('backup re-evaluation', () => {
     input.assignments.push({ id: 'assignment-c', sessionId: 's2', volunteerId: 'c', scheduleRevision: 1, status: 'assigned' });
     input.availabilityExceptions.push({ id: 'exception-b', volunteerId: 'b', date: '2026-10-05', kind: 'unavailable', ...interval('10:00', '11:00'), timeZone: zone });
     input.backups = ['b', 'c'].map((id, index) => ({ id: `backup-${id}`, sessionId: 's1', volunteerId: id, scheduleRevision: 1, position: index + 1, status: 'available' }));
-    expect(selectBackup(input, session()).selected).toBeNull();
-    expect(selectBackup(input, session()).skipped).toHaveLength(2);
+    expect(selectBackup(input, session(), { now, cutoverDate: '2027-01-01' }).selected).toBeNull();
+    expect(selectBackup(input, session(), { now, cutoverDate: '2027-01-01' }).skipped).toHaveLength(2);
   });
 });
 

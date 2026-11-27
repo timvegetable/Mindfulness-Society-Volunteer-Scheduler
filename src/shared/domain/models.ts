@@ -36,6 +36,8 @@ export interface Shortfall { sessionId: string; required: number; assigned: numb
 export interface SchedulingRun {
   id: string; inputRevision: number; outputRevision: number; status: 'staged' | 'completed' | 'failed';
   startedAt?: string | null; completedAt?: string | null; assignmentIds: Array<string>; backupIds: Array<string>; shortfalls: Array<Shortfall>; diagnostic?: string | null;
+  /** The administrator who published this revision; absent on revisions saved before it was recorded. */
+  publishedBy?: string | null;
 }
 export interface ImportParticipant { id: string; name: string; email: string | null; intervals: Array<WeeklyInterval>; identityStable?: boolean }
 export type PendingReason = 'new' | 'ambiguous' | 'missing-identity' | 'unstable-identity';

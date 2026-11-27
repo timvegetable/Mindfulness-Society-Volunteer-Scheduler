@@ -37,7 +37,7 @@ export function handleOperation(operation: Operation, payload: unknown, ctx: Han
     case 'volunteer.calendar.disable': return disableCalendarSubscription(ctx);
     case 'admin.schedule.read': return Effect.succeed(scheduleView(ctx.state, ctx.now));
     case 'admin.schedule.preview': return Effect.succeed(previewSchedule(ctx));
-    case 'admin.schedule.rerun': return publishSchedule(ctx);
+    case 'admin.schedule.rerun': return publishSchedule(ctx, input('admin.schedule.rerun'));
     case 'center.candidate.read': return Effect.succeed(readCandidates(ctx));
     case 'center.candidate.update': return updateCandidate(ctx, input('center.candidate.update'));
     case 'admin.center.candidate.confirm': return confirmCandidate(ctx, input('admin.center.candidate.confirm').candidateId);

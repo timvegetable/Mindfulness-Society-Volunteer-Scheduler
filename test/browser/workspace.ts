@@ -2,7 +2,7 @@ import '../../src/client/style.css';
 import { Schema } from 'effect';
 import { payloadSchemas } from '../../src/shared/api/schemas';
 import { startClient } from '../../src/client/app';
-import { sessionsStartingAfter } from '../../src/shared/domain/availability';
+import { sessionsStartingAfter, weekdayOf } from '../../src/shared/domain/availability';
 import type { ResultOf } from '../../src/shared/api/schemas';
 
 const revisions = { dataRevision: 1, schedulingInputRevision: 1 };
@@ -185,15 +185,18 @@ const fixtureFetch: typeof fetch = async (input, init) => {
       data = schedule; break;
     }
     case 'admin.schedule.preview': {
-      const previewSessions = futureCutoff
-        ? sessionsStartingAfter(allSessions, Date.now()).filter(session => session.status !== 'cancelled')
-        : schedule.sessions.filter(session => session.status !== 'cancelled');
+      // The browser computes the proposal. These inputs make its seed allocation reproduce the synthetic published staffing:
+      // only the volunteers involved are available, and only on the weekdays of the staffed sessions.
+      const previewSessions = (futureCutoff ? sessionsStartingAfter(allSessions, Date.now()) : schedule.sessions).filter(session => session.status !== 'cancelled');
       const previewSessionIds = new Set(previewSessions.map(session => session.id));
-      data = { ...revisions, sessions: previewSessions, output: {
-        assignments: scheduleAssignments.filter(assignment => previewSessionIds.has(assignment.sessionId)).map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId })),
-        backups: scheduleBackups.filter(backup => previewSessionIds.has(backup.sessionId)).map(({ sessionId, volunteerId, position }) => ({ sessionId, volunteerId, position })),
-        shortfalls: [],
-      } };
+      const published = scheduleAssignments.filter(assignment => previewSessionIds.has(assignment.sessionId)).map(({ sessionId, volunteerId }) => ({ sessionId, volunteerId }));
+      const assigned = new Set(published.map(assignment => assignment.volunteerId));
+      const involved = new Set([...assigned, ...scheduleBackups.filter(backup => previewSessionIds.has(backup.sessionId)).map(backup => backup.volunteerId)]);
+      const weekdays = new Set(previewSessions.filter(session => published.some(assignment => assignment.sessionId === session.id)).map(session => weekdayOf(session.date)));
+      const people = volunteers.filter(volunteer => involved.has(volunteer.id)).map(volunteer => ({ ...volunteer, readinessRank: assigned.has(volunteer.id) ? 1 : 2 }));
+      data = { ...revisions, now: futureCutoff ? new Date().toISOString() : '2026-09-01T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: published.length ? 1 : 0,
+        sessions: previewSessions, volunteers: people, availabilityExceptions: [], published,
+        recurringAvailability: people.flatMap(volunteer => [...weekdays].map(weekday => ({ id: `${volunteer.id}-${weekday}`, volunteerId: volunteer.id, weekday, start: '00:00', end: '23:59', timeZone: 'America/New_York' }))) };
       break;
     }
     case 'admin.insights.read': data = insights; break;

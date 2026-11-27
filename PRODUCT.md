@@ -24,14 +24,14 @@ Automated scheduling based on volunteer availability.
 
 ## Operating Context
 
-The mindfulness society runs sessions at three centers. Volunteers submit weekly availability through WhenIsGood and review the imported times in the scheduler. They can add date-specific exceptions in the scheduler. Administrators review a schedule preview before publishing or rerunning it, and monitor automatically synchronized WhenIsGood availability. Center contacts propose weekday and time slots. Proposal coverage is advisory; confirming a proposal checks the actual upcoming date and creates one dated session rather than a permanent recurrence.
+The mindfulness society runs sessions at three centers. Volunteers submit weekly availability through WhenIsGood and review the imported times in the scheduler. They can add date-specific exceptions in the scheduler. Administrators review a schedule preview, computed in their browser, before publishing it; the server checks and saves exactly the assignments they reviewed, and monitor automatically synchronized WhenIsGood availability. Center contacts propose weekday and time slots. Proposal coverage is advisory; confirming a proposal checks the actual upcoming date and creates one dated session rather than a permanent recurrence.
 
 The configured defaults are America/New_York for time zone, 30 minutes for display increments, and 09:00–21:00 for operating hours.
 
 ## Capabilities and Constraints
 
 - Users sign in with society-approved Google accounts. The application resolves volunteer, administrator, and center-contact roles from its database; there is no anonymous or development authentication bypass.
-- Schedule preview does not write data. Publishing creates a versioned schedule output. Center proposal coverage does not reserve volunteers.
+- Schedule preview does not write data. Publishing creates a versioned schedule output from the reviewed assignments and records who published it; a preview made before availability, volunteers, sessions or the published schedule changed must be redone. Published assignments for sessions before the cutover are kept unless they are no longer valid. Center proposal coverage does not reserve volunteers.
 - A scheduled Cloudflare Worker checks WhenIsGood every 30 minutes. Matched volunteers update automatically; new and ambiguous participants remain in an administrator-only queue until linked. Enrollment and account approval remain separate. Browser views read saved data on load, navigation, or Reload view; there is no periodic browser polling.
 - Mutations require the current data revision and an idempotency key. A stale revision requires the user to reload, review current information, and submit again. Unchanged synchronization checks preserve domain and scheduling revisions; their timestamps update independently.
 - Relevant successful changes trigger administrative email notifications after commit; a notification failure does not undo the saved change. Gmail sending is authorized separately, and volunteers do not grant Gmail access.

@@ -4,7 +4,9 @@ import { resultSchemas } from '../../src/shared/api/schemas';
 import { readSchedule } from '../../src/worker/scheduleRead/reader';
 import { makeReadTickets } from '../../src/worker/scheduleRead/tickets';
 import { executeCommit, prepareScheduleBackfill } from '../../src/worker/repositories/database';
+import { proposeSchedule, publicationRequest } from '../../src/shared/domain/schedule-proposal';
 import { createApplication, addPublishedFixture, success } from '../helpers/application';
+import { publishProposal } from '../helpers/schedule';
 import type { Application } from '../helpers/application';
 
 const secret = 'ab'.repeat(32);
@@ -99,7 +101,7 @@ describe('prepared schedule public read workflow', () => {
     expect(cancelled.assignments.find(row => row.id === 'assignment-1')?.cancellationReason).toBe(storedReason);
     expect(await app.request('volunteer.assignment.cancel', { assignmentId: 'assignment-1', reason }, 'volunteer', metadata)).toEqual({ ok: true, data: result });
     expect(await view(app)).toEqual(cancelled);
-    success(await app.request('admin.schedule.rerun'));
+    success(await publishProposal(app));
     const published = await view(app); expect(published).toEqual(success(await app.request('admin.schedule.read')));
     expect(published.run!.outputRevision).toBeGreaterThan(cancelled.run!.outputRevision); expect(published.stale).toBe(false);
   });
@@ -135,7 +137,7 @@ describe('prepared schedule public read workflow', () => {
   it('rolls back domain changes when prepared storage fails', async () => {
     const app = await application(); const before = await app.read(); const prepared = await view(app);
     await app.db.prepare(`CREATE TRIGGER reject_prepared BEFORE INSERT ON schedule_read_parts BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`).run();
-    expect(await app.request('admin.schedule.rerun')).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } });
+    expect(await publishProposal(app)).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR' } });
     expect(await app.read()).toEqual(before); expect(await view(app)).toEqual(prepared);
   });
   it('checks revocation, deactivation, replacement IDs and malformed stored roles on every read with the same ticket', async () => {
@@ -154,7 +156,9 @@ describe('prepared schedule public read workflow', () => {
   });
   it('keeps the winning publication and prepared representation consistent under concurrent writes', async () => {
     const app = await application();
-    const results = await Promise.all(['one','two'].map(key => app.request('admin.schedule.rerun', {}, 'admin',
+    const preview = success(await app.request('admin.schedule.preview'));
+    const request = publicationRequest(preview, proposeSchedule(preview).assignments);
+    const results = await Promise.all(['one','two'].map(key => app.request('admin.schedule.rerun', request, 'admin',
       { expectedRevision: 0, idempotencyKey: `concurrent-${key}` })));
     expect(results.filter(result => result.ok)).toHaveLength(1);
     expect(results.filter(result => !result.ok)).toMatchObject([{ ok: false, error: { code: 'STALE_REVISION' } }]);
