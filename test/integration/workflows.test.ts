@@ -262,6 +262,24 @@ describe('schedule publication and cancellation', () => {
     expect(preview.output.assignments.every(row => ['session-later-today', 'session-next-day'].includes(row.sessionId))).toBe(true);
   });
 
+  it.each([
+    { cutover: '2027-01-01', fallSouth: 'volunteer-1' },
+    { cutover: '2026-12-01', fallSouth: 'volunteer-2' },
+  ])('applies travel buffers from the configured cutover $cutover', async ({ cutover, fallSouth }) => {
+    const app = await application({ config: { scheduleCutoverDate: cutover } });
+    // volunteer-1 (rank 1) would take both sessions on each Monday; a 30-minute gap between centers is too short after the cutover.
+    await app.db.prepare(`INSERT INTO sessions (id,kind,center_id,title,date,start_time,end_time,time_zone,required_staff_count,status) VALUES
+      ('fall-north','center','center-1','North','2026-12-28','10:00','11:00','America/New_York',1,'locked'),
+      ('fall-south','center','center-2','South','2026-12-28','11:30','12:30','America/New_York',1,'locked'),
+      ('spring-north','center','center-1','North','2027-01-04','10:00','11:00','America/New_York',1,'locked'),
+      ('spring-south','center','center-2','South','2027-01-04','11:30','12:30','America/New_York',1,'locked')`).run();
+    const preview = success(await app.request('admin.schedule.preview'));
+    expect(preview.output.assignments.filter(row => row.sessionId !== 'session-1')).toEqual([
+      { sessionId: 'fall-north', volunteerId: 'volunteer-1' }, { sessionId: 'fall-south', volunteerId: fallSouth },
+      { sessionId: 'spring-north', volunteerId: 'volunteer-1' }, { sessionId: 'spring-south', volunteerId: 'volunteer-2' },
+    ]);
+  });
+
   it('uses the latest completed publication across reads, continuity, insights and cancellation', async () => {
     const app = await application(); await addPublishedFixture(app);
     await app.db.batch([

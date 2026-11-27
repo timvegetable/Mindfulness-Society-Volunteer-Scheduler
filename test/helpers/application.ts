@@ -21,6 +21,7 @@ export const testConfig: AppConfig = {
   operatingHoursStart: '09:00', operatingHoursEnd: '21:00',
   oauthClientId: 'test-client', adminEmails: ['admin@example.invalid'],
   calendarTokenKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  scheduleCutoverDate: '2027-01-01',
 };
 function sequentialIds(prefix = 'test') {
   let sequence = 0;
@@ -36,7 +37,7 @@ export function success<O extends Operation>(result: ApiResult<O>): ResultOf<O> 
   if (!result.ok) {throw new Error(`Expected success, received ${result.error.code}: ${result.error.message}`);}
   return result.data;
 }
-export async function createApplication(options: { scheduleReads?: boolean; emailFails?: boolean; fetchFails?: boolean; fixture?: string; instant?: string; fetchResults?: () => Promise<string> } = {}) {
+export async function createApplication(options: { scheduleReads?: boolean; emailFails?: boolean; fetchFails?: boolean; fixture?: string; instant?: string; fetchResults?: () => Promise<string>; config?: Partial<AppConfig> } = {}) {
   const local = await createTestDatabase({ scheduleReads: options.scheduleReads });
   const notifications: Array<EmailMessage> = [];
   const fetches: Array<string> = [];
@@ -61,7 +62,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
     }) }),
   );
   async function rawRequest(raw: unknown): Promise<string> {
-    return Effect.runPromise(dispatchResponse(raw, testConfig).pipe(Effect.provide(layer)));
+    return Effect.runPromise(dispatchResponse(raw, { ...testConfig, ...options.config }).pipe(Effect.provide(layer)));
   }
   async function request<O extends Operation>(operation: O, payload: unknown = {}, actor: Actor = 'admin', metadata: { expectedRevision?: number; idempotencyKey?: string } = {}): Promise<ApiResult<O>> {
     const revision = (await Effect.runPromise(local.service.read)).dataRevision;

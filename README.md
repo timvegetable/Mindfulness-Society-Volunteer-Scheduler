@@ -76,6 +76,7 @@ All application dates and intervals use the fixed `America/New_York` time zone, 
 | `OAUTH_CLIENT_ID` | Public Google Identity Services client ID |
 | `ADMIN_EMAILS` | Comma-separated administrative notification recipients |
 | `EMAIL_FROM` | Verified Resend sender address |
+| `SCHEDULE_CUTOVER_DATE` | `2027-01-01`; sessions dated on or after it follow the travel-buffer, weekly-limit, rank-3 and 14-day freeze rules. Omitted means `2027-01-01` |
 | `EMAIL_API_KEY` | Resend API key, a Worker secret |
 | `EMAIL_PROVIDER` | `resend` by default; `gmail` selects Gmail API delivery |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Worker secrets for the authorized Gmail sender |

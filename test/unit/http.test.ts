@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import worker from '../../src/worker';
+import { appConfig } from '../../src/worker/runtime/live';
 import type { Bindings } from '../../src/worker/runtime/live';
 
 const env: Bindings = {
@@ -41,5 +42,13 @@ describe('Worker HTTP boundary', () => {
       expect(response.status).toBe(status);
       expect(await response.json()).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
     }
+  });
+});
+
+describe('scheduling cutover setting', () => {
+  it('defaults to 2027-01-01, accepts a configured date and rejects a malformed one', () => {
+    expect(appConfig(env).scheduleCutoverDate).toBe('2027-01-01');
+    expect(appConfig({ ...env, SCHEDULE_CUTOVER_DATE: '2099-01-01' }).scheduleCutoverDate).toBe('2099-01-01');
+    expect(() => appConfig({ ...env, SCHEDULE_CUTOVER_DATE: '2027-13-01' })).toThrow(RangeError);
   });
 });

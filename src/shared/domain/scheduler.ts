@@ -1,5 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { availabilityForSessions, availableForSession, eligibleVolunteer, instantMilliseconds, sessionsOverlap } from './availability';
+import { defaultCutoverDate, scheduleModel, weeklyLimit } from './schedule-rules';
 import type { Assignment, Backup, ScheduleOutput, SchedulingRun, Session, Snapshot, Volunteer } from './models';
 
 export function currentRun<Run extends Pick<SchedulingRun, 'id' | 'status' | 'outputRevision'>>(snapshot: { schedulingRuns: ReadonlyArray<Run> }): Run | null {
@@ -27,15 +28,22 @@ export function rankVolunteers(volunteers: ReadonlyArray<Volunteer>, session: Se
     || (assignmentCounts?.get(a.id) ?? 0) - (assignmentCounts?.get(b.id) ?? 0)
     || Number(continuity.has(b.id)) - Number(continuity.has(a.id)) || a.id.localeCompare(b.id));
 }
-function schedulableSessions(snapshot: Pick<Snapshot, 'sessions'>, now: string): Array<Session> {
+export function schedulableSessions(snapshot: Pick<Snapshot, 'sessions'>, now: string): Array<Session> {
   const instant = Temporal.Instant.from(now).epochMilliseconds;
   return snapshot.sessions.filter((session) => ((session.kind === 'center' && session.status === 'locked') || (session.kind === 'univ100' && session.status === 'confirmed'))
     && instantMilliseconds(session.date, session.start, session.timeZone) > instant)
     .sort((a, b) => instantMilliseconds(a.date, a.start, a.timeZone) - instantMilliseconds(b.date, b.start, b.timeZone) || a.id.localeCompare(b.id));
 }
-export function generateSchedule(snapshot: Snapshot, now: string): ScheduleOutput {
+/**
+ * The seed allocator. Sessions before the cutover keep today's greedy rules. Sessions on or after it keep their
+ * frozen assignments and fill open positions only where every hard rule allows, with 2 sessions per week as a cap.
+ */
+export function generateSchedule(snapshot: Snapshot, now: string, cutoverDate = defaultCutoverDate): ScheduleOutput {
   const output: ScheduleOutput = { assignments: [], backups: [], shortfalls: [] };
-  const sessions = schedulableSessions(snapshot, now);
+  const model = scheduleModel(snapshot, { now, cutoverDate });
+  const sessions = model.sessions;
+  // Assignments after the cutover, with every frozen one placed up front so that it counts toward weekly loads.
+  const ruled = [...model.frozen];
   const canAttend = availabilityForSessions(snapshot);
   const availableBySession = new Map<string, Array<Volunteer>>();
   const proposed: Array<Pick<Assignment, 'sessionId' | 'volunteerId' | 'status'>> = [];
@@ -44,15 +52,22 @@ export function generateSchedule(snapshot: Snapshot, now: string): ScheduleOutpu
     const available = snapshot.volunteers.filter((volunteer) => eligibleVolunteer(volunteer) && canAttend(volunteer.id, session));
     availableBySession.set(session.id, available);
     const chosen = new Set<string>();
+    const choose = (volunteerId: string) => {
+      chosen.add(volunteerId);
+      proposed.push({ sessionId: session.id, volunteerId, status: 'assigned' });
+      output.assignments.push({ sessionId: session.id, volunteerId });
+      assignmentCounts.set(volunteerId, (assignmentCounts.get(volunteerId) ?? 0) + 1);
+    };
+    const isRuled = model.ruled(session.id);
+    if (isRuled) {for (const frozen of model.frozen) {if (frozen.sessionId === session.id) {choose(frozen.volunteerId);}}}
     while (chosen.size < session.requiredStaffCount) {
-      const compatible = rankVolunteers(available.filter((volunteer) => !chosen.has(volunteer.id)
-        && !assignmentConflicts(snapshot, proposed, volunteer.id, session)), session, snapshot, assignmentCounts);
+      const compatible = rankVolunteers(available.filter((volunteer) => !chosen.has(volunteer.id) && (isRuled
+        ? !model.blockers(ruled, session.id, volunteer.id).length && model.weekLoad(ruled, volunteer.id, session.id) < weeklyLimit
+        : !assignmentConflicts(snapshot, proposed, volunteer.id, session))), session, snapshot, assignmentCounts);
       const next = compatible[0];
       if (!next) {break;}
-      chosen.add(next.id);
-      proposed.push({ sessionId: session.id, volunteerId: next.id, status: 'assigned' });
-      output.assignments.push({ sessionId: session.id, volunteerId: next.id });
-      assignmentCounts.set(next.id, (assignmentCounts.get(next.id) ?? 0) + 1);
+      choose(next.id);
+      if (isRuled) {ruled.push({ sessionId: session.id, volunteerId: next.id });}
     }
     if (chosen.size < session.requiredStaffCount) {output.shortfalls.push({ sessionId: session.id, required: session.requiredStaffCount, assigned: chosen.size, missing: session.requiredStaffCount - chosen.size });}
   }

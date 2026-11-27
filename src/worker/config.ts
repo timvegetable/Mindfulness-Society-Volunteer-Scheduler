@@ -11,4 +11,6 @@ export interface AppConfig {
   oauthClientId: string;
   adminEmails: Array<string>;
   calendarTokenKey?: string;
+  /** New York date from which sessions follow the scheduler's hard rules and objective (`SCHEDULE_CUTOVER_DATE`). */
+  scheduleCutoverDate: string;
 }
