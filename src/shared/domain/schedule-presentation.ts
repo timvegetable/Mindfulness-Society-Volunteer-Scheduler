@@ -120,9 +120,9 @@ const reasonText: Record<ShortfallReason, string> = {
 };
 
 /** What an administrator reads under a shortfall: how short, who was available, and why each was not placed. */
-export function shortfallText({ required, missing, reasons }: Shortfall): string {
+export function shortfallText({ required, assigned, missing, reasons }: Shortfall): string {
   const short = `Short ${missing} of ${required}.`;
   if (!reasons) {return `${short} Reasons were not recorded for this schedule.`;}
-  if (!reasons.available) {return `${short} No one available.`;}
+  if (!reasons.available) {return `${short} No one ${assigned ? 'else ' : ''}available.`;}
   return `${short} ${reasons.available} available: ${shortfallReasons.filter(reason => reasons.counts[reason]).map(reason => `${reasons.counts[reason]} ${reasonText[reason]}`).join(', ')}.`;
 }

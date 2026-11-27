@@ -85,8 +85,11 @@ describe('shortfall explanation text', () => {
     expect(shortfallText({ ...short, reasons: { available: 3, counts: { 'travel-buffer': 1, 'weekly-limit': 2 } } }))
       .toBe('Short 1 of 2. 3 available: 1 blocked by travel buffer, 2 at weekly limit.');
   });
-  it('says no one is available when the count is zero', () => {
-    expect(shortfallText({ ...short, reasons: { available: 0, counts: {} } })).toBe('Short 1 of 2. No one available.');
+  it('says no one is available when nobody is assigned and the count is zero', () => {
+    expect(shortfallText({ ...short, assigned: 0, missing: 2, reasons: { available: 0, counts: {} } })).toBe('Short 2 of 2. No one available.');
+  });
+  it('says no one else is available when the session already has someone and nobody is left over', () => {
+    expect(shortfallText({ ...short, reasons: { available: 0, counts: {} } })).toBe('Short 1 of 2. No one else available.');
   });
   it.each([
     ['covering-elsewhere', '1 covering a session that would otherwise have no one'], ['overlap', '1 already assigned to an overlapping session'],
