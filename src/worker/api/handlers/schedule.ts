@@ -7,12 +7,12 @@ import type { HandlerContext } from './context';
 
 export function previewSchedule(ctx: HandlerContext) {
   return { sessions: sessionsStartingAfter(ctx.state.sessions, ctx.now.getTime()).filter(session => session.status !== 'cancelled'),
-    output: generateSchedule(ctx.state, ctx.now.toISOString()) };
+    output: generateSchedule(ctx.state, ctx.now.toISOString(), ctx.config.scheduleCutoverDate) };
 }
 
 export function publishSchedule(ctx: HandlerContext) {
   return Effect.gen(function* () {
-    const output = generateSchedule(ctx.state, ctx.now.toISOString());
+    const output = generateSchedule(ctx.state, ctx.now.toISOString(), ctx.config.scheduleCutoverDate);
     const ids = yield* IdGenerator;
     const revision = Math.max(0, ...ctx.state.schedulingRuns.map((run) => run.outputRevision)) + 1;
     const assignments = [];
