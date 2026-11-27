@@ -83,6 +83,7 @@ All application dates and intervals use the fixed `America/New_York` time zone, 
 | `ADMIN_EMAILS` | Comma-separated administrative notification recipients |
 | `APP_URL` | Public application origin, such as `https://scheduler.example.org`; schedule change emails link volunteers to it |
 | `EMAIL_FROM` | Verified Resend sender address |
+| `SCHEDULE_CUTOVER_DATE` | `2027-01-01`; sessions dated on or after it follow the travel-buffer, weekly-limit, rank-3 and 14-day freeze rules. Omitted means `2027-01-01` |
 | `EMAIL_API_KEY` | Resend API key, a Worker secret |
 | `EMAIL_PROVIDER` | `resend` by default; `gmail` selects Gmail API delivery |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Worker secrets for the authorized Gmail sender |
@@ -170,7 +171,7 @@ npx wrangler deploy --dry-run
 
 Tests cover deterministic ranking and availability overlays, every role/operation combination, dated candidate confirmation, cancellation with live backup revalidation, import fixture parsing and atomic promotion, stale revisions, concurrent competing mutations, durable replay, and post-commit notification failures. See [TASKS.md](TASKS.md) for implementation and verification evidence.
 
-GitHub Actions runs these checks on pushes and pull requests, with a manual run option. CI uses Node 24, locked dependencies, synthetic fixtures, and disposable local D1 databases. It requires no repository secrets or private seed, and the deployment command is a dry run only.
+GitHub Actions runs these checks on pushes and pull requests, with a manual run option. CI uses Node 24, locked dependencies, synthetic fixtures, and disposable local D1 databases. It requires no repository secrets or private seed, and the deployment command is a dry run only. The separate weekly [D1 backup workflow](docs/operations/d1-backups.md) is the only workflow that uses secrets; it reads production and writes only to the private backup bucket.
 
 ## Architecture and concurrency
 
@@ -242,3 +243,5 @@ npx wrangler deploy --config wrangler.main.production.local.json
 ```
 
 Verify the same-origin client, Google sign-in, role-specific reads, and the current schedule. Any live mutation or notification test requires its own explicit approval. Keep the previous Worker version available for rollback; restoring application code does not restore database data.
+
+Production data is protected by D1 Time Travel (7 days) and weekly exports to a private R2 bucket (12 weeks). Setting up the backup bucket, token and secrets, approving the first backup run, and every restore are operator actions; see [Production D1 backups](docs/operations/d1-backups.md) for where backups live and how to check and restore them.

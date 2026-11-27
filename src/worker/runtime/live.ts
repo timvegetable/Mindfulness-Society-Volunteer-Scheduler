@@ -3,6 +3,8 @@ import type { ScheduleReadBindings } from '../scheduleRead/configuration';
 import { Context, Effect } from 'effect';
 import { applicationTimeZone } from '../../shared/domain/models';
 import { instantMilliseconds } from '../../shared/domain/availability';
+import { isISODate } from '../../shared/domain/dates';
+import { defaultCutoverDate } from '../../shared/domain/schedule-rules';
 import { AuthService, makeGoogleAuth } from '../services/AuthService';
 import { Database, makeDatabase } from '../services/Database';
 import { Clock } from '../services/Clock';
@@ -22,6 +24,7 @@ export interface Bindings extends ScheduleReadBindings {
   TIME_ZONE: string; DISPLAY_INCREMENT_MINUTES: string; OPERATING_HOURS_START: string; OPERATING_HOURS_END: string;
   OAUTH_CLIENT_ID: string; ADMIN_EMAILS: string; APP_URL: string;
   CALENDAR_TOKEN_KEY?: string;
+  SCHEDULE_CUTOVER_DATE?: string;
   EMAIL_API_KEY?: string; EMAIL_FROM: string;
   EMAIL_PROVIDER?: 'resend' | 'gmail';
   GMAIL_CLIENT_ID?: string; GMAIL_CLIENT_SECRET?: string; GMAIL_REFRESH_TOKEN?: string;
@@ -71,11 +74,13 @@ export function synchronizationServices(env: Bindings) {
 }
 
 export function appConfig(env: Bindings): AppConfig {
+  const scheduleCutoverDate = env.SCHEDULE_CUTOVER_DATE ?? defaultCutoverDate;
+  if (!isISODate(scheduleCutoverDate)) {throw new RangeError('SCHEDULE_CUTOVER_DATE must be a YYYY-MM-DD date');}
   return { timeZone: applicationTimeZone, displayIncrementMinutes: Number(env.DISPLAY_INCREMENT_MINUTES),
     operatingHoursStart: env.OPERATING_HOURS_START, operatingHoursEnd: env.OPERATING_HOURS_END,
     oauthClientId: env.OAUTH_CLIENT_ID, adminEmails: env.ADMIN_EMAILS.split(',').map((email) => email.trim()).filter(Boolean),
     appUrl: env.APP_URL,
-    calendarTokenKey: env.CALENDAR_TOKEN_KEY };
+    calendarTokenKey: env.CALENDAR_TOKEN_KEY, scheduleCutoverDate };
 }
 
 /** Synchronization stages receive no authentication or email services. */
