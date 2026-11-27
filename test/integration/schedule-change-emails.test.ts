@@ -103,6 +103,21 @@ describe('schedule change emails', () => {
     expect(changeEmails(app)).toHaveLength(4);
   });
 
+  it('ignores the result of an older attempt that finishes after a newer one succeeded', async () => {
+    const app = await application({ emailFails: true });
+    await publishedWithAlexUnavailable(app, true);
+    success(await publishProposal(app));
+    const claim = (now: string) => Effect.runPromise(app.service.claimScheduleChangeEmails(now));
+    const record = (email: Parameters<typeof app.service.recordScheduleChangeEmail>[0], sent: boolean) => Effect.runPromise(app.service.recordScheduleChangeEmail(email, sent));
+    const stale = await claim('2026-10-04T12:06:00.000Z');
+    const current = await claim('2026-10-04T12:12:00.000Z');
+    expect(stale.map(email => email.volunteerId)).toEqual(current.map(email => email.volunteerId));
+    for (const email of current) {await record(email, true);}
+    // The slow first attempt reports its failure last: that must not put sent rows back to pending or failed.
+    for (const email of stale) {await record(email, false);}
+    expect(success(await app.request('admin.schedule.emails.read')).delivery).toEqual({ scheduleRevision: 2, sent: 2, pending: 0, failed: [] });
+  });
+
   it('sends at most one batch during the publish and leaves the rest for later deliveries', async () => {
     const app = await application();
     const dates = Array.from({ length: 12 }, (_, index) => `2026-10-${String(5 + index).padStart(2, '0')}`);

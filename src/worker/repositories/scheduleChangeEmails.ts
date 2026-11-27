@@ -8,7 +8,8 @@ export const CHANGE_EMAIL_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 5 * 60_000;
 const RETENTION_MS = 30 * 86_400_000;
 
-export interface ClaimedChangeEmail { scheduleRevision: number; volunteerId: string; recipient: string; subject: string; body: string }
+/** `attempt` is the claim's own attempt number; only the latest claim may record a result. */
+export interface ClaimedChangeEmail { scheduleRevision: number; volunteerId: string; attempt: number; recipient: string; subject: string; body: string }
 export interface ChangeEmailFailure { volunteerId: string; volunteerName: string; recipient: string; attempts: number; lastAttemptAt: string | null }
 export interface ChangeEmailStatus { scheduleRevision: number; sent: number; pending: number; failed: Array<ChangeEmailFailure> }
 
@@ -30,16 +31,18 @@ export async function claimScheduleChangeEmails(db: D1Database, now: string): Pr
   const { results } = await db.prepare(`UPDATE schedule_change_emails SET attempts = attempts + 1, last_attempt_at = ?1
     WHERE rowid IN (SELECT rowid FROM schedule_change_emails WHERE status = 'pending' AND (last_attempt_at IS NULL OR last_attempt_at < ?2)
       ORDER BY created_at, schedule_revision, volunteer_id LIMIT ?3)
-    RETURNING created_at, schedule_revision, volunteer_id, recipient, subject, body`)
+    RETURNING created_at, schedule_revision, volunteer_id, attempts, recipient, subject, body`)
     .bind(now, new Date(new Date(now).getTime() - RETRY_AFTER_MS).toISOString(), CHANGE_EMAIL_BATCH)
-    .all<{ created_at: string; schedule_revision: number; volunteer_id: string; recipient: string; subject: string; body: string }>();
+    .all<{ created_at: string; schedule_revision: number; volunteer_id: string; attempts: number; recipient: string; subject: string; body: string }>();
   return results.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.schedule_revision - b.schedule_revision || (a.volunteer_id < b.volunteer_id ? -1 : 1))
-    .map(row => ({ scheduleRevision: row.schedule_revision, volunteerId: row.volunteer_id, recipient: row.recipient, subject: row.subject, body: row.body }));
+    .map(row => ({ scheduleRevision: row.schedule_revision, volunteerId: row.volunteer_id, attempt: row.attempts, recipient: row.recipient, subject: row.subject, body: row.body }));
 }
 
+/** Records a claim's result unless a newer claim has since taken the row, so an older attempt can never undo a newer one. */
 export async function recordScheduleChangeEmail(db: D1Database, email: ClaimedChangeEmail, sent: boolean): Promise<void> {
   await db.prepare(`UPDATE schedule_change_emails SET status = CASE WHEN ?1 THEN 'sent' WHEN attempts >= ?2 THEN 'failed' ELSE 'pending' END
-    WHERE schedule_revision = ?3 AND volunteer_id = ?4`).bind(Number(sent), CHANGE_EMAIL_ATTEMPTS, email.scheduleRevision, email.volunteerId).run();
+    WHERE schedule_revision = ?3 AND volunteer_id = ?4 AND attempts = ?5 AND status = 'pending'`)
+    .bind(Number(sent), CHANGE_EMAIL_ATTEMPTS, email.scheduleRevision, email.volunteerId, email.attempt).run();
 }
 
 /** Delivery of the most recent publication that changed anyone's assignments; its rows are bounded by the roster. */
