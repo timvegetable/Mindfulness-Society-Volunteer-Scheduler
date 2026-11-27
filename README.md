@@ -59,6 +59,12 @@ For an existing local database, add the volunteer change history without resetti
 npx wrangler d1 execute DB --local --file=migrations/0006_volunteer_changes.sql
 ```
 
+For an existing local database, add the schedule change email outbox without resetting the roster:
+
+```sh
+npx wrangler d1 execute DB --local --file=migrations/0007_schedule_change_emails.sql
+```
+
 For an existing local database, record which administrator published each schedule revision (run once; SQLite cannot add a column twice):
 
 ```sh
@@ -81,6 +87,7 @@ All application dates and intervals use the fixed `America/New_York` time zone, 
 | `OPERATING_HOURS_START`, `OPERATING_HOURS_END` | `09:00`, `21:00` |
 | `OAUTH_CLIENT_ID` | Public Google Identity Services client ID |
 | `ADMIN_EMAILS` | Comma-separated administrative notification recipients |
+| `APP_URL` | Public application origin, such as `https://scheduler.example.org`; schedule change emails link volunteers to it |
 | `EMAIL_FROM` | Verified Resend sender address |
 | `SCHEDULE_CUTOVER_DATE` | `2027-01-01`; sessions dated on or after it follow the travel-buffer, weekly-limit, rank-3 and 14-day freeze rules. Omitted means `2027-01-01` |
 | `EMAIL_API_KEY` | Resend API key, a Worker secret |
@@ -90,7 +97,7 @@ All application dates and intervals use the fixed `America/New_York` time zone, 
 
 For real local integrations, override placeholders in a private `.dev.vars` file. Configure Google Identity Services to allow the local Vite origin `http://localhost:5173`. The development command uses `localhost` to match the integration wizard; Google treats `127.0.0.1` as a different origin. The Worker verifies Google signatures with cached public JWKS, audience, issuer, expiration, and verified email, then reads the active user and roles from D1 for every request. Add authorized users to the private local seed; there is no anonymous or development authentication bypass.
 
-A blank `EMAIL_API_KEY` is valid when local email setup was skipped. The application still saves changes, but administrative notifications are not delivered.
+A blank `EMAIL_API_KEY` is valid when local email setup was skipped. The application still saves changes, but administrative notifications are not delivered, and schedule change emails are shown to administrators as failed after their retries.
 
 Start both local processes:
 
@@ -189,6 +196,8 @@ Jobs and a transactional outbox preserve progress across failed sends and redeli
 
 At 48 scheduled checks/day, an unchanged check normally has five deliveries (start, maintenance, fetch, prepare, commit), approximately 720 Queue operations/day using write/read/delete accounting. A fingerprint miss adds parsing and a head comparison; a genuine change then adds full reconciliation, approximately 1,008 operations/day if every check changes. Retries, recovery and manual traffic add operations. D1 query-budget tests cover 100 participants/500 intervals per invocation; source storage tests cover 2 MiB. These are functional/storage checks, not deployed CPU or daily quota guarantees. See the [Queue candidate release record](docs/releases/6-queue-pipeline.md) for measured evidence, unresolved CPU gates and rollout/rollback details, [Queue pricing](https://developers.cloudflare.com/queues/platform/pricing/) and [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
 
+Schedule change emails compare the upcoming, non-cancelled assignments of the previously published run with the newly committed one. Each volunteer whose sessions were added or removed (a move is both) gets one email per publication; a first publication or an unchanged one sends none. The messages are written to the `schedule_change_emails` outbox in the publication's own transaction and sent only after it commits. The publish request sends at most one batch of 10. Each maintenance Queue delivery sends another batch of 10, so a large publication drains over later 30-minute checks. That keeps an invocation within the Workers Free limits of 50 external subrequests (Gmail uses two per message) and 50 D1 queries. It also stays within Resend's 10 requests per second, because sends are sequential. Resend's free plan also caps sending at 100 emails/day, and a capped send fails like any other. A failed send is retried after at least five minutes and marked failed after three attempts. Failures never undo or block the publication. The Schedule tab shows administrators the latest affected publication's waiting and failed emails, with each failed recipient. Outbox rows are kept for 30 days.
+
 Publication retains old outputs and chooses the greatest completed output revision. Schedule preview writes nothing and returns the scheduling inputs (upcoming sessions from the start of the current New York week, eligible volunteers with their availability, the published assignments and the cutover date); the administrator's browser computes the proposed schedule from them with the shared allocator. Publishing submits only the reviewed assignments, grouped by session, with the scheduling-input revision and published revision the preview read; the Worker rejects a stale revision (asking the administrator to preview again), quietly leaves out sessions that have started, checks every hard rule, derives backup lists and shortfalls itself and records the publishing administrator on `scheduling_runs.published_by`. Published assignments for sessions before the cutover are kept unless the volunteer is now unavailable or ineligible or the session changed or was cancelled. A publish from a page loaded before this change is refused with a request to refresh and preview again. See [the publication measurements](docs/performance/reviewed-schedule-publication.md). Candidate confirmation consumes one proposal into its next dated occurrence. Advisory candidate coverage does not reserve volunteers. Insights are computed from current data, without a persisted cache. A scheduling calculation reuses normalized availability from its fixed input snapshot; bounded caches retain at most 256 pure weekday and local-instant conversions each. New York daylight-saving conversion still uses Temporal. Users, roles and mutable application data are read from D1 for every request.
 
 
@@ -218,6 +227,8 @@ npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.ma
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0005_calendar_subscriptions.sql
 # PRODUCTION WRITE: explicit approval required before releasing the volunteer change history.
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0006_volunteer_changes.sql
+# PRODUCTION WRITE: explicit approval required before releasing schedule change emails. Set vars.APP_URL in the private config first.
+npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0007_schedule_change_emails.sql
 # PRODUCTION WRITE: explicit approval required before releasing reviewed-schedule publishing. Run once, before the Worker that writes `published_by`.
 npx wrangler d1 execute mindfulness-scheduler-prod --remote --config wrangler.main.production.local.json --file=migrations/0008_schedule_publisher.sql
 # PRODUCTION SECRET WRITE: explicit approval required; enter the key interactively.

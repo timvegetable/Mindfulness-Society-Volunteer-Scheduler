@@ -11,7 +11,8 @@ import { AuthService } from '../services/AuthService';
 import { Database, schedulingInputsChanged } from '../services/Database';
 import { Clock } from '../services/Clock';
 import { EmailService } from '../services/EmailService';
-import { volunteerNotification } from '../notifications';
+import { scheduleChangeEmails, volunteerNotification } from '../notifications';
+import { deliverScheduleChangeEmails } from '../scheduleChangeDelivery';
 import { canUseCenter, policies } from './policies';
 import { handleOperation } from './handlers';
 import type { AppConfig } from '../config';
@@ -100,7 +101,8 @@ export function dispatch(raw: unknown, config: AppConfig) {
     const data = yield* Effect.try({ try: () => decodeResult(operation, { ...result, dataRevision, schedulingInputRevision }), catch: () => new AppError('INTERNAL_ERROR', 'The operation produced an invalid response.') });
     const response = JSON.stringify({ ok: true, data });
     if (!write) {return response;}
-    const committed = yield* database.commit({ before, after: state, volunteerChanges, key, fingerprint, response, createdAt: now.toISOString() }).pipe(Effect.match({ onSuccess: () => null, onFailure: (error) => error }));
+    const changeEmails = scheduleChangeEmails(before, state, now, config.appUrl);
+    const committed = yield* database.commit({ before, after: state, volunteerChanges, scheduleChangeEmails: changeEmails, key, fingerprint, response, createdAt: now.toISOString() }).pipe(Effect.match({ onSuccess: () => null, onFailure: (error) => error }));
     if (committed) {
       const replay = yield* database.findIdempotency(key, now.toISOString());
       if (replay) {
@@ -116,6 +118,8 @@ export function dispatch(raw: unknown, config: AppConfig) {
         yield* email.send(notification);
       }
     }).pipe(Effect.catchCause(() => Effect.logError('Administrative notification failed after the mutation committed.')));
+    // The first bounded batch goes out now; maintenance deliveries send the rest and retry failures.
+    if (changeEmails.length) {yield* deliverScheduleChangeEmails.pipe(Effect.catchCause(() => Effect.logError('Schedule change email delivery failed after the publication committed.')));}
     return response;
   });
 }

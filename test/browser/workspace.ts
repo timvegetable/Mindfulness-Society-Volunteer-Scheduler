@@ -3,6 +3,8 @@ import { Schema } from 'effect';
 import { payloadSchemas } from '../../src/shared/api/schemas';
 import { startClient } from '../../src/client/app';
 import { sessionsStartingAfter, weekdayOf } from '../../src/shared/domain/availability';
+import { planSessionCsv } from '../../src/shared/imports/sessionsCsv';
+import { sessionCenters } from '../../src/shared/domain/session-label';
 import type { ResultOf } from '../../src/shared/api/schemas';
 
 const revisions = { dataRevision: 1, schedulingInputRevision: 1 };
@@ -143,6 +145,9 @@ const roster: Array<ResultOf<'admin.volunteer.read'>['volunteers'][number]> = vo
 
 const identity: ResultOf<'session.me'> = { ...revisions, user: { id: 'synthetic-admin', email: 'admin@example.test', active: true, roles: ['administrator'], volunteerId: null, centerIds: [center.id] }, centers: [center] };
 
+// Sessions added from CSV stay in browser memory and are kept apart from the schedule fixture's row counts.
+const uploadedSessions: Array<ResultOf<'admin.import.sessions.promote'>['sessions'][number]> = [];
+
 const readSessions = new URLSearchParams(location.search).has('read-session');
 let sessionExchanges = 0, scheduleReads = 0;
 let apiReadCount = 0;
@@ -198,6 +203,25 @@ const fixtureFetch: typeof fetch = async (input, init) => {
         sessions: previewSessions, volunteers: people, availabilityExceptions: [], published,
         recurringAvailability: people.flatMap(volunteer => [...weekdays].map(weekday => ({ id: `${volunteer.id}-${weekday}`, volunteerId: volunteer.id, weekday, start: '00:00', end: '23:59', timeZone: 'America/New_York' }))) };
       break;
+    }
+    case 'admin.import.sessions.preview': {
+      const plan = planSessionCsv(Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).csv.trim(), [center], uploadedSessions, 'America/New_York');
+      data = { ...revisions, ...plan, centers: sessionCenters([...plan.sessions, ...plan.skipped], [center]) }; break;
+    }
+    case 'admin.import.sessions.promote': {
+      if (request.expectedRevision !== revisions.dataRevision) {return Response.json({ ok: false, error: { code: 'STALE_REVISION', message: 'Reload before saving.' } });}
+      const plan = planSessionCsv(Schema.decodeUnknownSync(payloadSchemas[operation])(request.payload).csv.trim(), [center], uploadedSessions, 'America/New_York');
+      if (plan.errors.length) {return Response.json({ ok: false, error: { code: 'INVALID_REQUEST', message: 'The file has errors.' } });}
+      const sessions = plan.sessions.map(({ row, ...session }) => ({ ...session, id: `synthetic-upload-${row}-${uploadedSessions.length}`, status: session.kind === 'center' ? 'locked' as const : 'confirmed' as const }));
+      uploadedSessions.push(...sessions); revisions.dataRevision++;
+      data = { ...revisions, sessions, skipped: plan.skipped, centers: sessionCenters(sessions, [center]) }; break;
+    }
+    case 'admin.schedule.emails.read': data = { ...revisions, delivery: null }; break;
+    case 'admin.schedule.rerun': {
+      // Only reachable with ?reject-publish: the synthetic server rejects the reviewed schedule for breaking two hard rules.
+      const [first, second] = schedule.sessions;
+      return Response.json({ ok: false, error: { code: 'CONFLICT', message: 'The schedule breaks 2 scheduling rules. Review the list, then preview the schedule again.',
+        details: { violations: [{ rule: 'weekly-ceiling', sessionId: first!.id, volunteerId: volunteers[0]!.id }, { rule: 'overlap', sessionId: second!.id, volunteerId: volunteers[1]!.id, otherSessionId: first!.id }], total: 2 } } });
     }
     case 'admin.insights.read': data = insights; break;
     case 'center.candidate.read': data = candidates; break;
@@ -299,4 +323,4 @@ window.google = { accounts: { id: {
   initialize({ callback }) { queueMicrotask(() => callback({ credential: 'synthetic-only' })); },
   renderButton() {}, disableAutoSelect() {},
 } } };
-await startClient({ fetch: fixtureFetch, confirm: message => message.startsWith('Remove '), prompt: () => null });
+await startClient({ fetch: fixtureFetch, confirm: message => message.startsWith('Remove ') || (query.has('reject-publish') && message.startsWith('Publish this reviewed schedule')), prompt: () => null });

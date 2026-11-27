@@ -36,6 +36,7 @@ let previewInputs: Partial<ResultOf<'admin.schedule.preview'>>;
 let rerunFailure: { code: string; message: string; details?: unknown } | undefined;
 const weeklyAvailability = (...volunteers: Array<Volunteer>) => volunteers.flatMap(item => [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ id: `r-${item.id}-${weekday}`, volunteerId: item.id, weekday: weekday as 1, start: '00:00', end: '23:59', timeZone: 'America/New_York' })));
 const unavailableOn = (volunteerId: string, ...dates: Array<string>) => dates.map(date => ({ id: `away-${volunteerId}-${date}`, volunteerId, date, kind: 'unavailable' as const, start: '00:00', end: '23:59', timeZone: 'America/New_York' }));
+let changeEmailDelivery: ResultOf<'admin.schedule.emails.read'>['delivery'] | 'unavailable';
 const pendingParticipant = (id: string, name: string): ResultOf<'admin.sync.read'>['pending'][number] => ({
   id, name, email: `${id}@example.test`, intervals: [], reason: 'new', resolvable: true, present: true,
   firstSeenAt: '2026-10-13T12:00:00Z', lastSeenAt: '2026-10-13T12:00:00Z',
@@ -57,6 +58,10 @@ async function mount() {
     else if (body.operation === 'admin.schedule.preview') {data = { ...base, dataRevision: previewRevision, now: '2026-09-01T12:00:00.000Z', cutoverDate: '2027-01-01', publishedRevision: 0,
       sessions: adminSchedule?.sessions ?? [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }],
       volunteers: [volunteer], recurringAvailability: weeklyAvailability(volunteer), availabilityExceptions: [], published: [], ...previewInputs };}
+    else if (body.operation === 'admin.schedule.emails.read') {
+      if (changeEmailDelivery === 'unavailable') {return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'The database operation could not be completed.' } }));}
+      data = { ...base, delivery: changeEmailDelivery };
+    }
     else if (body.operation === 'center.candidate.read') {data = { ...base, centers: [center], candidates: [] };}
     else if (body.operation === 'admin.sync.read' || body.operation === 'admin.sync.now') {
       const status = { lastAttemptAt: '2026-10-13T12:00:00Z', lastSuccessAt: '2026-10-13T12:00:00Z', effectiveChangeAt: null, outcome: 'unchanged', diagnostic: null, participantCount: 1, matchedCount: 1, pendingCount: 0 };
@@ -78,7 +83,7 @@ async function mount() {
 beforeEach(() => {
   document.body.replaceChildren(); const app = document.createElement('div'); app.id = 'app'; document.body.append(app);
   requests = []; roles = ['volunteer']; confirmAnswer = false; confirmMessage = ''; previewRevision = 7; configId = 'fake.apps.googleusercontent.com'; initialized = 0; dashboardRead = undefined; volunteerDashboardOverride = undefined;
-  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined;
+  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; changeEmailDelivery = null;
   insightsGrid = [{ weekday: 1, start: '09:00', end: '10:00', count: 1, volunteers: [volunteer] }];
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
@@ -119,12 +124,12 @@ describe('client DOM behaviors', () => {
   });
   it.each<{ authorizedRoles: Array<Role>; views: Array<[string, string]> }>([
     { authorizedRoles: ['volunteer'], views: [['My availability', 'Your assignments']] },
-    { authorizedRoles: ['administrator'], views: [['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Center proposals', 'New proposal']] },
+    { authorizedRoles: ['administrator'], views: [['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Add sessions', 'Add sessions from a CSV'], ['Center proposals', 'New proposal']] },
     { authorizedRoles: ['center-contact'], views: [['Center proposals', 'New proposal']] },
-    { authorizedRoles: ['volunteer', 'administrator'], views: [['My availability', 'Your assignments'], ['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Center proposals', 'New proposal']] },
+    { authorizedRoles: ['volunteer', 'administrator'], views: [['My availability', 'Your assignments'], ['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Add sessions', 'Add sessions from a CSV'], ['Center proposals', 'New proposal']] },
     { authorizedRoles: ['volunteer', 'center-contact'], views: [['My availability', 'Your assignments'], ['Center proposals', 'New proposal']] },
-    { authorizedRoles: ['administrator', 'center-contact'], views: [['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Center proposals', 'New proposal']] },
-    { authorizedRoles: ['center-contact', 'administrator', 'volunteer'], views: [['My availability', 'Your assignments'], ['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Center proposals', 'New proposal']] },
+    { authorizedRoles: ['administrator', 'center-contact'], views: [['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Add sessions', 'Add sessions from a CSV'], ['Center proposals', 'New proposal']] },
+    { authorizedRoles: ['center-contact', 'administrator', 'volunteer'], views: [['My availability', 'Your assignments'], ['Schedule', 'Session schedule'], ['Availability sync', 'Availability sync'], ['Insights', 'Volunteers with time to give'], ['Volunteers', 'Volunteers'], ['Add sessions', 'Add sessions from a CSV'], ['Center proposals', 'New proposal']] },
   ])('navigates and reloads exactly the authorized views for $authorizedRoles', async ({ authorizedRoles, views }) => {
     roles = authorizedRoles; await signIn();
     expect([...document.querySelectorAll('nav button')].map(node => node.textContent)).toEqual([...views.map(([label]) => label), 'Reload view']);
@@ -231,6 +236,29 @@ describe('client DOM behaviors', () => {
     expect(document.querySelector('[role=alert]')?.textContent).toContain('The schedule breaks 2 scheduling rules');
     click('Refresh preview'); await settle();
     expect(document.querySelector<HTMLElement>('.schedule-rejection')?.hidden).toBe(true);
+  });
+  it('shows administrators schedule change emails that are waiting or could not be sent', async () => {
+    roles = ['administrator'];
+    changeEmailDelivery = { scheduleRevision: 4, sent: 3, pending: 1, failed: [
+      { volunteerId: 'v1', volunteerName: 'Alice', recipient: 'alice@example.test', attempts: 3, lastAttemptAt: '2026-10-04T12:12:00.000Z' },
+      { volunteerId: 'v2', volunteerName: 'Bob', recipient: 'bob@example.test', attempts: 3, lastAttemptAt: '2026-10-04T12:12:00.000Z' },
+    ] };
+    await signIn(); click('Schedule'); await settle();
+    const notices = [...document.querySelectorAll('.change-email-status')].map(node => node.textContent);
+    expect(notices).toEqual([
+      'Version 4 change emails could not be sent to 2 volunteers after 3 attempts: Alice (alice@example.test), Bob (bob@example.test). Contact them directly.',
+      'Version 4 change emails: 1 waiting to send.',
+    ]);
+  });
+  it('stays quiet when change emails were all sent, and says when their status is unavailable', async () => {
+    roles = ['administrator'];
+    changeEmailDelivery = { scheduleRevision: 4, sent: 3, pending: 0, failed: [] };
+    await signIn(); click('Schedule'); await settle();
+    expect(document.querySelector('.change-email-status')).toBeNull();
+    changeEmailDelivery = 'unavailable';
+    click('Reload view'); await settle();
+    expect([...document.querySelectorAll('.change-email-status')].map(node => node.textContent)).toEqual(['Change email delivery status is unavailable. Reload view to try again.']);
+    expect(document.querySelector('table')).not.toBeNull();
   });
   it('groups published rows from published staffing and rebuilds preview groups from preview staffing', async () => {
     roles = ['administrator'];

@@ -40,7 +40,7 @@ beforeAll(async () => {
     queueConsumers: { 'synthetic-sync': { maxBatchSize: 1, maxBatchTimeout: 0, maxRetries: 1, deadLetterQueue: 'synthetic-dead' },
       'synthetic-dead': { maxBatchSize: 1, maxBatchTimeout: 0, maxRetries: 1 } },
     bindings: { SYNC_DEAD_LETTER_QUEUE: 'synthetic-dead', DISPLAY_INCREMENT_MINUTES: '30', OPERATING_HOURS_START: '09:00',
-      OPERATING_HOURS_END: '21:00', OAUTH_CLIENT_ID: 'synthetic-queue-test', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test' },
+      OPERATING_HOURS_END: '21:00', OAUTH_CLIENT_ID: 'synthetic-queue-test', ADMIN_EMAILS: '', EMAIL_FROM: 'unused@example.test', APP_URL: 'https://scheduler.example.test' },
     outboundService: request => {
       if (request.url === 'https://www.googleapis.com/oauth2/v3/certs') {
         googleReads++; return Response.json({ keys: [key] }, { headers: { 'Cache-Control': 'public, max-age=3600' } });

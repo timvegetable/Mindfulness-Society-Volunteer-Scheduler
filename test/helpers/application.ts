@@ -19,7 +19,7 @@ import { createTestDatabase } from './database';
 export const testConfig: AppConfig = {
   timeZone: applicationTimeZone, displayIncrementMinutes: 30,
   operatingHoursStart: '09:00', operatingHoursEnd: '21:00',
-  oauthClientId: 'test-client', adminEmails: ['admin@example.invalid'],
+  oauthClientId: 'test-client', adminEmails: ['admin@example.invalid'], appUrl: 'https://scheduler.example.test',
   calendarTokenKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   scheduleCutoverDate: '2027-01-01',
 };
@@ -45,6 +45,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
   let sequence = 0;
   let now = new Date(options.instant ?? '2026-10-04T12:00:00.000Z');
   let fetchFails = options.fetchFails ?? false;
+  let emailFails = options.emailFails ?? false;
   const layer = Layer.mergeAll(
     Layer.succeed(Database, local.service),
     Layer.succeed(AuthService, { verify: credential => Object.hasOwn(emails, credential)
@@ -53,7 +54,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
     Layer.succeed(Clock, { now: Effect.sync(() => new Date(now)) }), sequentialIds('workflow'),
     Layer.succeed(EmailService, { send: message => Effect.gen(function* () {
       notifications.push(message);
-      if (options.emailFails) {yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synthetic email failure.'));}
+      if (emailFails) {yield* Effect.fail(new AppError('INTERNAL_ERROR', 'Synthetic email failure.'));}
     }) }),
     Layer.succeed(WhenIsGoodClient, { fetchResults: resultsCode => Effect.gen(function* () {
       fetches.push(resultsCode);
@@ -71,7 +72,7 @@ export async function createApplication(options: { scheduleReads?: boolean; emai
       : { operation, payload, credential: actor, ...metadata };
     return JSON.parse(await rawRequest(raw)) as ApiResult<O>;
   }
-  return { ...local, layer, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };
+  return { ...local, layer, setNow: (value: string) => { now = new Date(value); }, setFetchFails: (value: boolean) => { fetchFails = value; }, setEmailFails: (value: boolean) => { emailFails = value; }, notifications, fetches, rawRequest, request, setHtml: (value: string) => { html = value; }, read: () => Effect.runPromise(local.service.read) };
 }
 export type Application = Awaited<ReturnType<typeof createApplication>>;
 

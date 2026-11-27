@@ -3,6 +3,8 @@ import type { Operation } from '../../shared/api/operations';
 import { AppError } from '../../shared/api/errors';
 import type { Snapshot, VolunteerChange, VolunteerChangeCursor } from '../../shared/domain/models';
 import { readVolunteerChangePage } from '../repositories/volunteerChanges';
+import { claimScheduleChangeEmails, readScheduleChangeEmailStatus, recordScheduleChangeEmail } from '../repositories/scheduleChangeEmails';
+import type { ChangeEmailStatus, ClaimedChangeEmail } from '../repositories/scheduleChangeEmails';
 import { commit, findIdempotency, readSnapshot, readOperationSnapshot, readSynchronizationSnapshot, readSynchronizationHead, readSynchronizationCheck, storageError } from '../repositories/database';
 import type { SynchronizationCheck, CommitInput, IdempotencyKey, IdempotencyRecord } from '../repositories/database';
 
@@ -18,6 +20,9 @@ export interface DatabaseService {
   readonly readVolunteerChanges: (before: VolunteerChangeCursor | null) => Effect.Effect<{ changes: Array<VolunteerChange>; older: VolunteerChangeCursor | null }, AppError>;
   readonly findIdempotency: (key: IdempotencyKey, now: string) => Effect.Effect<IdempotencyRecord | null, AppError>;
   readonly commit: (input: CommitInput) => Effect.Effect<void, AppError>;
+  readonly claimScheduleChangeEmails: (now: string) => Effect.Effect<Array<ClaimedChangeEmail>, AppError>;
+  readonly recordScheduleChangeEmail: (email: ClaimedChangeEmail, sent: boolean) => Effect.Effect<void, AppError>;
+  readonly readScheduleChangeEmailStatus: Effect.Effect<ChangeEmailStatus | null, AppError>;
 }
 
 export class Database extends Context.Service<Database, DatabaseService>()('Database') {}
@@ -37,6 +42,9 @@ export function makeDatabase(db: D1Database, materializeSchedule = false): Datab
     readVolunteerChanges: before => operation(() => readVolunteerChangePage(db, before)),
     findIdempotency: (key, now) => operation(() => findIdempotency(db, key, now)),
     commit: input => operation(() => commit(db, input, materializeSchedule)),
+    claimScheduleChangeEmails: now => operation(() => claimScheduleChangeEmails(db, now)),
+    recordScheduleChangeEmail: (email, sent) => operation(() => recordScheduleChangeEmail(db, email, sent)),
+    readScheduleChangeEmailStatus: operation(() => readScheduleChangeEmailStatus(db)),
   };
 }
 

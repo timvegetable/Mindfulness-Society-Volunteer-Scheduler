@@ -8,6 +8,7 @@ import type { GroupedScheduleRow, ScheduleOccurrence } from '../shared/domain/sc
 import { instantMilliseconds, sessionsStartingAfter } from '../shared/domain/availability';
 import { RuleViolationsSchema } from '../shared/api/schemas';
 import type { ResultOf } from '../shared/api/schemas';
+import { maxSessionCsvBytes, sessionCsvTemplate } from '../shared/imports/sessionsCsv';
 import { Schema } from 'effect';
 
 declare global {
@@ -151,7 +152,7 @@ function configureTabs() {
   const roles = me!.user.roles;
   const tabs: Array<[string, string]> = [];
   if (roles.includes('volunteer')) {tabs.push(['volunteer', 'My availability']);}
-  if (roles.includes('administrator')) {tabs.push(['schedule', 'Schedule'], ['imports', 'Availability sync'], ['insights', 'Insights'], ['volunteers', 'Volunteers']);}
+  if (roles.includes('administrator')) {tabs.push(['schedule', 'Schedule'], ['imports', 'Availability sync'], ['insights', 'Insights'], ['volunteers', 'Volunteers'], ['sessions', 'Add sessions']);}
   if (roles.includes('administrator') || roles.includes('center-contact')) {tabs.push(['candidates', 'Center proposals']);}
   tabs.forEach(([key, title]) => {
     const control = button(title, async () => {
@@ -204,11 +205,16 @@ async function showTab(tab: string, keepContent = false) {
   };
   try {
     if (tab === 'volunteer') { const data = await api.call('volunteer.dashboard', {}); paint(() => volunteerView(data)); }
-    else if (tab === 'schedule') { const data = await api.call('admin.schedule.read', {}); paint(() => scheduleView(data)); }
+    else if (tab === 'schedule') {
+      // Delivery status is secondary: its failure must not hide the schedule.
+      const [data, emails] = await Promise.all([api.call('admin.schedule.read', {}), api.call('admin.schedule.emails.read', {}).catch(() => undefined)]);
+      paint(() => scheduleView(data, emails === undefined ? undefined : emails.delivery));
+    }
     else if (tab === 'candidates') { const data = await api.call('center.candidate.read', {}); paint(() => candidatesView(data)); }
     else if (tab === 'insights') { const data = await api.call('admin.insights.read', {}); paint(() => insightsView(data)); }
     else if (tab === 'imports') { const data = await api.call('admin.sync.read', {}); paint(() => importsView(data)); }
     else if (tab === 'volunteers') { const data = await api.call('admin.volunteer.read', {}); paint(() => volunteersView(data)); }
+    else if (tab === 'sessions') {paint(sessionImportView);}
   } finally { if (generation === pageGeneration) {content.setAttribute('aria-busy', 'false');} }
   return painted;
 }
@@ -536,7 +542,8 @@ function scheduleOccurrences(
 }
 
 
-function scheduleView(data: ResultOf<'admin.schedule.read'>) {
+const volunteerCount = (count: number) => `${count} volunteer${count === 1 ? '' : 's'}`;
+function scheduleView(data: ResultOf<'admin.schedule.read'>, emails: ResultOf<'admin.schedule.emails.read'>['delivery'] | undefined) {
   const schedule = card('Session schedule'); schedule.classList.add('schedule-panel'); content.append(schedule);
   const heading = el('div', '', 'schedule-heading'); heading.append(schedule.querySelector('h2')!);
   const description = el('p', '', 'muted publication-state'); heading.append(description);
@@ -548,6 +555,11 @@ function scheduleView(data: ResultOf<'admin.schedule.read'>) {
   const toolbar = el('div', '', 'schedule-toolbar'); toolbar.append(heading); schedule.append(toolbar);
   const staleNotice = el('p', 'Sessions or availability changed. Preview the updated schedule before publishing.', 'notice');
   if (data.stale) {schedule.append(staleNotice);}
+  if (emails === undefined) {schedule.append(el('p', 'Change email delivery status is unavailable. Reload view to try again.', 'notice change-email-status'));}
+  else if (emails) {
+    if (emails.failed.length) {schedule.append(el('p', `Version ${emails.scheduleRevision} change emails could not be sent to ${volunteerCount(emails.failed.length)} after 3 attempts: ${emails.failed.map(row => `${row.volunteerName} (${row.recipient})`).join(', ')}. Contact them directly.`, 'status error change-email-status'));}
+    if (emails.pending) {schedule.append(el('p', `Version ${emails.scheduleRevision} change emails: ${emails.pending} waiting to send.`, 'notice change-email-status'));}
+  }
   const scheduleArea = el('div'); let previewRevision: number | undefined;
   let reviewed: { preview: ResultOf<'admin.schedule.preview'>; proposal: ReturnType<typeof proposeSchedule> } | undefined;
   const rejection = el('div', '', 'notice schedule-rejection'); rejection.hidden = true; rejection.setAttribute('role', 'alert');
@@ -796,6 +808,63 @@ function volunteersView(data: ResultOf<'admin.volunteer.read'>) {
     more.hidden = !older;
   };
   renderChanges(); append(history, summary, intro, list, more); content.append(history);
+}
+
+const plural = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
+function sessionImportView() {
+  const panel = card('Add sessions from a CSV', 'Add dated center sessions and univ100 classes in bulk. Times are Eastern Time. Center sessions are added locked and classes confirmed, so both are ready to schedule. Rows matching an existing session are skipped.');
+  panel.classList.add('session-import-panel'); content.append(panel);
+  panelToolbar(panel, button('Download template', () => {
+    const link = el('a'); link.href = URL.createObjectURL(new Blob([sessionCsvTemplate], { type: 'text/csv' })); link.download = 'sessions-template.csv';
+    link.click(); URL.revokeObjectURL(link.href);
+  }, 'quiet'));
+  panel.append(el('p', 'Columns: kind (center or univ100), center (blank for univ100), title, date (YYYY-MM-DD), start and end (24-hour HH:MM), staff (0, 1 or 2).', 'muted'));
+  const file = input('file'); file.accept = '.csv,text/csv';
+  const result = el('div', '', 'session-import-result');
+  const picker = form(panel, 'Preview file', async () => {
+    const selected = file.files?.[0];
+    if (!selected) {return;}
+    if (selected.size > maxSessionCsvBytes) {throw new ApiError('INVALID_REQUEST', `The file is larger than ${maxSessionCsvBytes / 1024} KiB. Split it into smaller files.`);}
+    const csv = await selected.text();
+    const preview = await api.call('admin.import.sessions.preview', { csv });
+    content.dataset.reviewing = 'true';
+    renderPreview(csv, preview);
+  });
+  append(picker.node, field('CSV file', file), picker.submit);
+  file.addEventListener('change', () => { result.replaceChildren(); delete content.dataset.reviewing; });
+  panel.append(result);
+  const sessionTable = (sessions: ResultOf<'admin.import.sessions.preview'>['sessions'], centers: ResultOf<'admin.import.sessions.preview'>['centers']) => {
+    const region = table(['Row', 'Session', 'Date and time', 'Staff'], sessions.map(row => {
+      const session = el('div', '', 'schedule-session');
+      append(session, el('span', formatSessionTitle(row, centers), 'session-name'));
+      if (row.kind === 'center') {session.append(el('span', row.title, 'session-time'));}
+      return [String(row.row), session, `${row.date} · ${timeRange(row.start, row.end)}`, String(row.requiredStaffCount)];
+    }));
+    region.classList.add('session-import-sessions'); return region;
+  };
+  function renderPreview(csv: string, preview: ResultOf<'admin.import.sessions.preview'>) {
+    result.replaceChildren();
+    result.append(el('p', `${plural(preview.sessions.length, 'session')} to add · ${plural(preview.skipped.length, 'row')} already present · ${plural(preview.errors.length, 'error')}`, 'notice'));
+    if (preview.errors.length) {
+      result.append(el('h3', 'Errors'), el('p', 'Nothing will be added until every listed row is corrected. Fix the file and preview it again.', 'status error'),
+        table(['Row', 'Problem'], preview.errors.map(error => [error.row === null ? 'File' : String(error.row), error.message])));
+    }
+    result.append(el('h3', 'Sessions to add'));
+    if (preview.sessions.length) {result.append(sessionTable(preview.sessions, preview.centers));}
+    else {empty(result, 'No new sessions in this file.');}
+    if (preview.skipped.length) {
+      const skipped = el('details', '', 'session-import-skipped');
+      append(skipped, el('summary', `Already present (${preview.skipped.length})`), sessionTable(preview.skipped, preview.centers));
+      result.append(skipped);
+    }
+    if (!preview.errors.length && preview.sessions.length) {
+      const add = button(`Add ${plural(preview.sessions.length, 'session')}`, async () => {
+        const promoted = await api.call('admin.import.sessions.promote', { csv }, preview.dataRevision);
+        await refreshView('sessions', `${plural(promoted.sessions.length, 'session')} added. Preview the schedule before publishing.`, '.session-import-panel h2');
+      });
+      result.append(append(el('div', '', 'actions'), add));
+    }
+  }
 }
 
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;

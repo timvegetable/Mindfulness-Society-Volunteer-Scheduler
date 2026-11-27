@@ -17,7 +17,7 @@ const env: Bindings = {
   OPERATING_HOURS_START: '09:00',
   OPERATING_HOURS_END: '21:00',
   ADMIN_EMAILS: '',
-  EMAIL_FROM: 'unused@example.test',
+  EMAIL_FROM: 'unused@example.test', APP_URL: 'https://scheduler.example.test',
   OAUTH_CLIENT_ID: 'public-client', TIME_ZONE: 'America/New_York', EMAIL_API_KEY: 'never-expose',
   ASSETS: { fetch: async () => new Response('static asset'), connect() { throw new Error('Unused socket'); } },
 };

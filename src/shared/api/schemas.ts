@@ -65,6 +65,8 @@ export const PendingParticipantSchema = object({ ...ImportParticipantSchema.fiel
 export const CoverageSchema = object({ volunteers: Schema.Array(VolunteerSchema), requestedCount: count, shortfall: count });
 export const CandidateWithCoverageSchema = object({ candidate: CandidateSchema, coverage: CoverageSchema });
 export const GridCellSchema = object({ weekday: workday, ...interval, volunteers: Schema.Array(VolunteerSchema), count: revision }).check(validInterval);
+export const SessionCsvRowSchema = object({ row: integer.check(Schema.isBetween({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER })), kind: SessionSchema.fields.kind, centerId: Schema.NullOr(text), title: text, date, ...interval, timeZone: zone, requiredStaffCount: count }).check(validInterval);
+export const SessionCsvErrorSchema = object({ row: Schema.NullOr(revision), message: text });
 
 const reviewedAssignments = object({ sessionId: text, volunteerIds: Schema.Array(text) });
 /** What an administrator reviewed: the revisions the preview was computed from and the assignments it proposed. */
@@ -84,9 +86,11 @@ export const payloadSchemas = {
   'volunteer.calendar.read': empty, 'volunteer.calendar.enable': empty,
   'volunteer.calendar.reset': empty, 'volunteer.calendar.disable': empty,
   // An empty payload is the previous client version's publish, which the handler answers with a refresh message.
-  'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': Schema.Union([reviewedSchedule, empty]),
+  'admin.schedule.read': empty, 'admin.schedule.preview': empty, 'admin.schedule.rerun': Schema.Union([reviewedSchedule, empty]), 'admin.schedule.emails.read': empty,
   'admin.import.whenIsGood.preview': empty,
   'admin.import.whenIsGood.promote': empty,
+  'admin.import.sessions.preview': object({ csv: Schema.String }),
+  'admin.import.sessions.promote': object({ csv: Schema.String }),
   'admin.import.mapping.upsert': object({ sourceParticipantId: Schema.optionalKey(text), sourceEmail: Schema.optionalKey(text), sourceName: Schema.optionalKey(text), volunteerId: text }).check(Schema.makeFilter((value) => !!(value.sourceParticipantId || value.sourceEmail || value.sourceName), { parseOptions: { onExcessProperty: 'error' } })),
   'admin.insights.read': empty, 'center.candidate.read': empty,
   'center.candidate.update': candidateUpdate,
@@ -99,6 +103,8 @@ export const payloadSchemas = {
   'admin.volunteer.remove': object({ volunteerId: text }),
 } satisfies Record<Operation, Schema.Top>;
 const revisions = { dataRevision: revision, schedulingInputRevision: revision };
+const ChangeEmailDeliverySchema = object({ scheduleRevision: revision, sent: revision, pending: revision,
+  failed: Schema.Array(object({ volunteerId: text, volunteerName: Schema.String, recipient: Schema.String, attempts: revision, lastAttemptAt: Schema.NullOr(Schema.String) })) });
 const scheduleResult = object({ ...revisions, run: Schema.NullOr(SchedulingRunSchema), assignments: Schema.Array(AssignmentSchema), backups: Schema.Array(BackupSchema), shortfalls: Schema.Array(ShortfallSchema), sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema), centers: Schema.Array(SessionCenterSchema), stale: Schema.Boolean });
 const syncResult = object({ ...revisions, ...jobResult, status: SyncStatusSchema, pending: Schema.Array(PendingParticipantSchema),
   imports: Schema.Array(ImportHistorySummarySchema), volunteers: Schema.Array(RosterOptionSchema) });
@@ -116,8 +122,11 @@ export const resultSchemas = {
   'admin.schedule.read': scheduleResult, 'admin.schedule.rerun': scheduleResult,
   'admin.schedule.preview': object({ ...revisions, now: text, cutoverDate: date, publishedRevision: revision, sessions: Schema.Array(SessionSchema), volunteers: Schema.Array(VolunteerSchema),
     recurringAvailability: Schema.Array(RecurringIntervalSchema), availabilityExceptions: Schema.Array(AvailabilityExceptionSchema), published: Schema.Array(object({ sessionId: text, volunteerId: text })) }),
+  'admin.schedule.emails.read': object({ ...revisions, delivery: Schema.NullOr(ChangeEmailDeliverySchema) }),
   'admin.import.whenIsGood.preview': object({ ...revisions, import: ImportRunSchema }),
   'admin.import.whenIsGood.promote': object({ ...revisions, import: ImportRunSchema }),
+  'admin.import.sessions.preview': object({ ...revisions, sessions: Schema.Array(SessionCsvRowSchema), skipped: Schema.Array(SessionCsvRowSchema), errors: Schema.Array(SessionCsvErrorSchema), centers: Schema.Array(SessionCenterSchema) }),
+  'admin.import.sessions.promote': object({ ...revisions, sessions: Schema.Array(SessionSchema), skipped: Schema.Array(SessionCsvRowSchema), centers: Schema.Array(SessionCenterSchema) }),
   'admin.import.mapping.upsert': object({ ...revisions, mapping: ImportMappingSchema }),
   'admin.insights.read': object({ ...revisions, leftoverVolunteers: Schema.Array(VolunteerSchema), grid: Schema.Array(GridCellSchema) }),
   'center.candidate.read': object({ ...revisions, candidates: Schema.Array(CandidateWithCoverageSchema), centers: Schema.Array(CenterSchema) }),

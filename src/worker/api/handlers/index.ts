@@ -10,9 +10,11 @@ import { dashboard, updateRecurring, createException, cancelAssignment } from '.
 import { previewSchedule, publishSchedule } from './schedule';
 import { readCandidates, updateCandidate, confirmCandidate } from './candidates';
 import { previewImport, promoteImport, upsertMapping } from './imports';
+import { previewSessionImport, promoteSessionImport } from './sessionImports';
 import { disableCalendarSubscription, enableCalendarSubscription, readCalendarSubscription, resetCalendarSubscription } from './calendar';
 import { createVolunteer, readVolunteerChanges, removeVolunteer, updateVolunteerDetails } from './volunteers';
 import { scheduleView } from './context';
+import { Database } from '../../services/Database';
 import type { HandlerContext } from './context';
 
 export function handleOperation(operation: Operation, payload: unknown, ctx: HandlerContext) {
@@ -38,11 +40,14 @@ export function handleOperation(operation: Operation, payload: unknown, ctx: Han
     case 'admin.schedule.read': return Effect.succeed(scheduleView(ctx.state, ctx.now));
     case 'admin.schedule.preview': return Effect.succeed(previewSchedule(ctx));
     case 'admin.schedule.rerun': return publishSchedule(ctx, input('admin.schedule.rerun'));
+    case 'admin.schedule.emails.read': return Effect.gen(function* () { return { delivery: yield* (yield* Database).readScheduleChangeEmailStatus }; });
     case 'center.candidate.read': return Effect.succeed(readCandidates(ctx));
     case 'center.candidate.update': return updateCandidate(ctx, input('center.candidate.update'));
     case 'admin.center.candidate.confirm': return confirmCandidate(ctx, input('admin.center.candidate.confirm').candidateId);
     case 'admin.import.whenIsGood.preview': return previewImport(ctx, whenIsGoodSource.resultId);
     case 'admin.import.whenIsGood.promote': return promoteImport(ctx, whenIsGoodSource.resultId);
+    case 'admin.import.sessions.preview': return Effect.succeed(previewSessionImport(ctx, input('admin.import.sessions.preview').csv));
+    case 'admin.import.sessions.promote': return promoteSessionImport(ctx, input('admin.import.sessions.promote').csv);
     case 'admin.import.mapping.upsert': return upsertMapping(ctx, input('admin.import.mapping.upsert'));
     case 'admin.insights.read': return Effect.succeed(computeInsights(ctx.state, ctx.config));
     case 'admin.volunteer.read': return Effect.map(readVolunteerChanges(null), page => ({ volunteers: ctx.state.volunteers, ...page }));

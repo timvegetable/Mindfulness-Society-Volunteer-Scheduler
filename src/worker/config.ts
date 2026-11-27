@@ -10,6 +10,8 @@ export interface AppConfig {
   operatingHoursEnd: string;
   oauthClientId: string;
   adminEmails: Array<string>;
+  /** Public application origin, used for links in volunteer email. */
+  appUrl: string;
   calendarTokenKey?: string;
   /** New York date from which sessions follow the scheduler's hard rules and objective (`SCHEDULE_CUTOVER_DATE`). */
   scheduleCutoverDate: string;
