@@ -713,8 +713,12 @@ function scheduleVersions(data: ResultOf<'admin.schedule.read'>) {
     const page = await api.call('admin.schedule.revisions', { before: older! });
     shown.push(...page.revisions); older = page.older; renderVersions();
   }, 'quiet'); more.hidden = true;
+  let latestReview = 0;
   async function reviewRestore(outputRevision: number) {
+    const requested = ++latestReview;
     const preview = await api.call('admin.schedule.restore.preview', { outputRevision });
+    // Reviewing another version or cancelling since replaces this answer, so a late one is not shown.
+    if (requested !== latestReview) {return;}
     const volunteerName = (id: string) => preview.volunteers.find(volunteer => volunteer.id === id)?.name ?? 'A volunteer';
     const sessionLabel = (id: string) => { const session = preview.sessions.find(item => item.id === id); return session ? sessionText(session, preview.centers) : 'a session that no longer exists'; };
     const section = (title: string, items: Array<string>) => {
@@ -734,7 +738,7 @@ function scheduleVersions(data: ResultOf<'admin.schedule.read'>) {
       ...section('Dropped, because it is no longer valid', preview.dropped.map(row => `${volunteerName(row.volunteerId)} ${row.reasons.map(restoreDropReason).join('; ')} (${sessionLabel(row.sessionId)}).`)),
       ...section('Kept as published, because this version did not staff these sessions', preview.kept.map(line)),
       ...section('Sessions that would have fewer volunteers than now', preview.shortfalls.map(row => `${sessionLabel(row.sessionId)}: ${row.missing} of ${row.required} places unfilled`)),
-      append(el('div', '', 'actions'), restore, button('Cancel', () => { review.replaceChildren(); }, 'quiet')));
+      append(el('div', '', 'actions'), restore, button('Cancel', () => { latestReview++; review.replaceChildren(); }, 'quiet')));
     review.querySelector('h3')!.setAttribute('tabindex', '-1'); review.querySelector<HTMLElement>('h3')!.focus();
   }
   function renderVersions() {
@@ -909,17 +913,21 @@ function sessionImportView() {
   panel.append(el('p', 'Columns: kind (center or univ100), center (blank for univ100), title, date (YYYY-MM-DD), start and end (24-hour HH:MM), staff (0, 1 or 2).', 'muted'));
   const file = input('file'); file.accept = '.csv,text/csv';
   const result = el('div', '', 'session-import-result');
+  let selection = 0;
   const picker = form(panel, 'Preview file', async () => {
     const selected = file.files?.[0];
     if (!selected) {return;}
     if (selected.size > maxSessionCsvBytes) {throw new ApiError('INVALID_REQUEST', `The file is larger than ${maxSessionCsvBytes / 1024} KiB. Split it into smaller files.`);}
     const csv = await selected.text();
+    const chosen = selection;
     const preview = await api.call('admin.import.sessions.preview', { csv });
+    // A file chosen while this one was read replaces its preview, so a late answer is not shown.
+    if (chosen !== selection) {return;}
     content.dataset.reviewing = 'true';
     renderPreview(csv, preview);
   });
   append(picker.node, field('CSV file', file), picker.submit);
-  file.addEventListener('change', () => { result.replaceChildren(); delete content.dataset.reviewing; });
+  file.addEventListener('change', () => { selection++; result.replaceChildren(); delete content.dataset.reviewing; });
   panel.append(result);
   const sessionTable = (sessions: ResultOf<'admin.import.sessions.preview'>['sessions'], centers: ResultOf<'admin.import.sessions.preview'>['centers']) => {
     const region = table(['Row', 'Session', 'Date and time', 'Staff'], sessions.map(row => {

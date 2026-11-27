@@ -36,6 +36,8 @@ let previewInputs: Partial<ResultOf<'admin.schedule.preview'>>;
 /** Pages the fake server returns for `admin.schedule.revisions`, in order, and what it returns when asked to review a restore. */
 let revisionPages: Array<ResultOf<'admin.schedule.revisions'>>;
 let restorePreview: Omit<ResultOf<'admin.schedule.restore.preview'>, 'dataRevision' | 'schedulingInputRevision'>;
+/** Responses held back until released: the first request for each listed operation waits for its promise. */
+let gates: Array<{ operation: string; open: Promise<void> }>;
 let rerunFailure: { code: string; message: string; details?: unknown } | undefined;
 const weeklyAvailability = (...volunteers: Array<Volunteer>) => volunteers.flatMap(item => [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ id: `r-${item.id}-${weekday}`, volunteerId: item.id, weekday: weekday as 1, start: '00:00', end: '23:59', timeZone: 'America/New_York' })));
 const unavailableOn = (volunteerId: string, ...dates: Array<string>) => dates.map(date => ({ id: `away-${volunteerId}-${date}`, volunteerId, date, kind: 'unavailable' as const, start: '00:00', end: '23:59', timeZone: 'America/New_York' }));
@@ -52,7 +54,9 @@ async function settle() { for (let i = 0; i < 8; i++) {await new Promise(resolve
 async function mount() {
   await startClient({ confirm: message => { confirmMessage = message; return confirmAnswer; }, prompt: () => '', fetch: async (input, init) => {
     if (input === '/client-config') {return new Response(JSON.stringify({ oauthClientId: configId, timeZone: 'America/New_York' }));}
-    const body = JSON.parse(String(init?.body)) as { operation: string; expectedRevision?: number; payload?: { name?: string; email?: string; volunteerId?: string } }; requests.push(body);
+    const body = JSON.parse(String(init?.body)) as { operation: string; expectedRevision?: number; payload?: { name?: string; email?: string; volunteerId?: string; outputRevision?: number; csv?: string } }; requests.push(body);
+    const gate = gates.findIndex(item => item.operation === body.operation);
+    if (gate >= 0) {await gates.splice(gate, 1)[0]!.open;}
     if (body.operation === 'admin.schedule.rerun' && rerunFailure) {return new Response(JSON.stringify({ ok: false, error: rerunFailure }));}
     let data: unknown;
     if (body.operation === 'session.me') {data = { ...base, user: { id: 'u1', email: volunteer.email, roles, volunteerId: 'v1', centerIds: ['c1'], active: true }, centers: roles.includes('administrator') || roles.includes('center-contact') ? [center] : [] };}
@@ -62,7 +66,8 @@ async function mount() {
       sessions: adminSchedule?.sessions ?? [legacySession, univSession, session, { ...session, id: 's2', title: 'An older readable label', requiredStaffCount: 2 }],
       volunteers: [volunteer], recurringAvailability: weeklyAvailability(volunteer), availabilityExceptions: [], published: [], ...previewInputs };}
     else if (body.operation === 'admin.schedule.revisions') {data = revisionPages.shift()!;}
-    else if (body.operation === 'admin.schedule.restore.preview') {data = { ...base, schedulingInputRevision: 5, ...restorePreview };}
+    else if (body.operation === 'admin.schedule.restore.preview') {data = { ...base, schedulingInputRevision: 5, ...restorePreview, outputRevision: body.payload?.outputRevision ?? restorePreview.outputRevision };}
+    else if (body.operation === 'admin.import.sessions.preview') {data = { ...base, sessions: [], skipped: [], errors: [{ row: 2, message: `Problem in ${body.payload?.csv}` }], centers: [] };}
     else if (body.operation === 'admin.schedule.restore') {data = { ...base, run: null, assignments: [], backups: [], shortfalls: [], sessions: [session], volunteers: [volunteer], centers: [sessionCenter], stale: false };}
     else if (body.operation === 'admin.schedule.emails.read') {
       if (changeEmailDelivery === 'unavailable') {return new Response(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'The database operation could not be completed.' } }));}
@@ -89,7 +94,7 @@ async function mount() {
 beforeEach(() => {
   document.body.replaceChildren(); const app = document.createElement('div'); app.id = 'app'; document.body.append(app);
   requests = []; roles = ['volunteer']; confirmAnswer = false; confirmMessage = ''; previewRevision = 7; configId = 'fake.apps.googleusercontent.com'; initialized = 0; dashboardRead = undefined; volunteerDashboardOverride = undefined;
-  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; revisionPages = []; restorePreview = { outputRevision: 1, publishedRevision: 3, plan: 'plan-1', added: [], removed: [], kept: [], dropped: [], shortfalls: [], sessions: [], volunteers: [], centers: [] }; changeEmailDelivery = null;
+  syncPending = []; syncVolunteers = [{ id: volunteer.id, name: volunteer.name, email: volunteer.email }]; adminVolunteers = [volunteer]; volunteerChanges = []; volunteerPages = []; adminSchedule = undefined; previewInputs = {}; rerunFailure = undefined; gates = []; revisionPages = []; restorePreview = { outputRevision: 1, publishedRevision: 3, plan: 'plan-1', added: [], removed: [], kept: [], dropped: [], shortfalls: [], sessions: [], volunteers: [], centers: [] }; changeEmailDelivery = null;
   insightsGrid = [{ weekday: 1, start: '09:00', end: '10:00', count: 1, volunteers: [volunteer] }];
   window.google = { accounts: { id: { initialize(options) { initialized++; callback = options.callback; }, renderButton(node) { node.textContent = 'Google sign-in'; }, disableAutoSelect() {} } } };
 });
@@ -154,6 +159,31 @@ describe('restoring an earlier published schedule', () => {
     expect(restore.payload).toEqual({ outputRevision: 1, schedulingInputRevision: 5, publishedRevision: 3, plan: 'plan-1' });
     expect(restore.expectedRevision).toBe(base.dataRevision);
     expect(document.querySelector('[role=status], .status')?.textContent).toContain('Version 1 has been restored as a new published version.');
+  });
+  it('shows the version reviewed last when an earlier review answers late', async () => {
+    revisionPages = [{ ...base, revisions: [revision(3), revision(2), revision(1)], older: null }];
+    await signIn(); click('Schedule'); await settle(); await openVersions();
+    let release!: () => void;
+    gates.push({ operation: 'admin.schedule.restore.preview', open: new Promise<void>(resolve => { release = resolve; }) });
+    const [first, second] = [...document.querySelectorAll<HTMLButtonElement>('.schedule-versions tbody button')];
+    first!.click(); await settle();
+    second!.click(); await settle();
+    expect(document.querySelector('.restore-review')?.textContent).toContain('Restore version 1?');
+    release(); await settle();
+    expect(document.querySelector('.restore-review')?.textContent).toContain('Restore version 1?');
+    expect(document.querySelector('.restore-review')?.textContent).not.toContain('Restore version 2?');
+  });
+  it('keeps a cancelled review closed when another review answers late', async () => {
+    revisionPages = [{ ...base, revisions: [revision(3), revision(2), revision(1)], older: null }];
+    await signIn(); click('Schedule'); await settle(); await openVersions();
+    const [first, second] = [...document.querySelectorAll<HTMLButtonElement>('.schedule-versions tbody button')];
+    first!.click(); await settle();
+    let release!: () => void;
+    gates.push({ operation: 'admin.schedule.restore.preview', open: new Promise<void>(resolve => { release = resolve; }) });
+    second!.click(); await settle();
+    click('Cancel'); await settle();
+    release(); await settle();
+    expect(document.querySelector('.restore-review')?.textContent).toBe('');
   });
   it('says plainly when restoring would change nothing and lets the administrator cancel', async () => {
     revisionPages = [{ ...base, revisions: [revision(3), revision(1)], older: null }];
@@ -576,5 +606,30 @@ describe('client DOM behaviors', () => {
     pickers[0]!.value = 'v-z';
     pickers[0]!.dispatchEvent(new Event('change', { bubbles: true }));
     expect(pickers[0]!.value).toBe('v-z');
+  });
+});
+
+const choose = (name: string) => {
+  const input = document.querySelector<HTMLInputElement>('.session-import-panel input[type=file]')!;
+  // The fake file list is not seen by the DOM's own required-file check.
+  input.required = false;
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File([name], `${name}.csv`, { type: 'text/csv' })] });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const submit = () => document.querySelector<HTMLFormElement>('.session-import-panel form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+
+describe('previewing a session CSV', () => {
+  beforeEach(() => { roles = ['administrator']; });
+  it('shows the preview of the file chosen last, not an earlier file that answers late', async () => {
+    await signIn(); click('Add sessions'); await settle();
+    let release!: () => void;
+    gates.push({ operation: 'admin.import.sessions.preview', open: new Promise<void>(resolve => { release = resolve; }) });
+    choose('first'); submit(); await settle();
+    choose('second'); await settle();
+    release(); await settle();
+    expect(document.querySelector('.session-import-result')?.textContent).toBe('');
+    submit(); await settle();
+    expect(document.querySelector('.session-import-result')?.textContent).toContain('Problem in second');
+    expect(document.querySelector('.session-import-result')?.textContent).not.toContain('Problem in first');
   });
 });
